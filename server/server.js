@@ -16,6 +16,10 @@ import {
 } from "./middleware/rateLimiters.js";
 import { connectDB } from "./config/db.js";
 import { validateEnvironment } from "./config/env.js";
+import {
+  getAllowedOrigins,
+  isTrustedVercelPreviewOrigin,
+} from "./utils/trustedOrigins.js";
 
 import authRoutes from "./routes/authRoutes.js";
 import categoryRoutes from "./routes/categoryRoutes.js";
@@ -109,23 +113,16 @@ app.get("/health", (req, res) => {
 
 // ---------- CORS ----------
 // Browsers may call the API only from these frontends (plus Vercel previews).
-const allowedOrigins = [
-  "http://localhost:5173",
-  "http://localhost:5174",
-  "http://127.0.0.1:5173",
-  "http://127.0.0.1:5174",
-  "https://foundry-ruby.vercel.app",
-  "https://final-ecommerce-website-three.vercel.app",
-  "https://finalecommercewebsite.vercel.app",
-  process.env.CLIENT_URL?.replace(/^["']|["']$/g, ""),
-].filter(Boolean);
-const vercelPreview = /^https:\/\/(foundry|final-ecommerce-website)-[a-z0-9-]+\.vercel\.app$/i;
+const allowedOrigins = getAllowedOrigins();
 
 app.use(
   cors({
     // No Origin header = server-to-server / curl, which is allowed.
     origin: (origin, cb) =>
-      cb(null, !origin || allowedOrigins.includes(origin) || vercelPreview.test(origin)),
+      cb(
+        null,
+        !origin || allowedOrigins.includes(origin) || isTrustedVercelPreviewOrigin(origin)
+      ),
     credentials: true, // needed for the httpOnly refresh-token cookie
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization"],

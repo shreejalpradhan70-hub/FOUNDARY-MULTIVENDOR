@@ -1,27 +1,14 @@
-const normalized = (value) =>
-  String(value || "")
-    .replace(/^["']|["']$/g, "")
-    .trim()
-    .replace(/\/$/, "");
+import {
+  getAllowedOrigins,
+  isTrustedVercelPreviewOrigin,
+} from "../utils/trustedOrigins.js";
 
 export const requireTrustedOrigin = (req, res, next) => {
-  const origin = normalized(req.get("origin"));
-  const referer = normalized(req.get("referer"));
+  const origin = req.get("origin");
+  const referer = req.get("referer");
   if (!origin && !referer) return next();
 
   const requestOrigin = origin || referer;
-  const allowedOrigins = [
-    "http://localhost:5173",
-    "http://localhost:5174",
-    "https://foundry-ruby.vercel.app",
-    "https://final-ecommerce-website-three.vercel.app",
-    "https://finalecommercewebsite.vercel.app",
-    normalized(process.env.CLIENT_URL),
-  ].filter(Boolean);
-
-  const vercelPreview =
-    /^https:\/\/(foundry|final-ecommerce-website)-[a-z0-9-]+\.vercel\.app$/i;
-
   let originUrl;
   try {
     originUrl = new URL(requestOrigin);
@@ -31,8 +18,8 @@ export const requireTrustedOrigin = (req, res, next) => {
 
   const originBase = `${originUrl.protocol}//${originUrl.host}`;
   if (
-    !allowedOrigins.includes(originBase) &&
-    !vercelPreview.test(originUrl.origin)
+    !getAllowedOrigins().includes(originBase) &&
+    !isTrustedVercelPreviewOrigin(originUrl.origin)
   ) {
     return res.status(403).json({ message: "Untrusted request origin" });
   }

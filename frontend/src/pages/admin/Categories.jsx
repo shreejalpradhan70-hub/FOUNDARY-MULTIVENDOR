@@ -458,44 +458,11 @@ export default function Categories() {
 
       form.append("image", file);
 
-      const apiBase =
-        import.meta.env.VITE_API_URL ||
-        "https://finalecommercewebsite-backend.onrender.com/api";
-
-      const response = await fetch(
-        `${apiBase}/upload`,
-        {
-          method: "POST",
-          credentials: "include",
-
-          headers: accessToken
-            ? {
-                Authorization: `Bearer ${accessToken}`,
-              }
-            : {},
-
-          body: form,
-        }
-      );
-
-      const text = await response.text();
-
-      let data = null;
-
-      try {
-        data = text ? JSON.parse(text) : null;
-      } catch {
-        data = {
-          message: text,
-        };
-      }
-
-      if (!response.ok) {
-        throw new Error(
-          data?.message ||
-            "Image upload failed."
-        );
-      }
+      const data = await api("/upload", {
+        method: "POST",
+        body: form,
+        accessToken,
+      });
 
       const imageUrl =
         data?.url ||
