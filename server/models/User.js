@@ -18,6 +18,7 @@ const userSchema = new mongoose.Schema(
       default: "customer",
     },
     isBanned: { type: Boolean, default: false },
+    deletedAt: { type: Date, default: null },
     // Incremented whenever a new login/logout/password reset invalidates
     // previously issued access tokens.
     sessionVersion: { type: Number, default: 0 },

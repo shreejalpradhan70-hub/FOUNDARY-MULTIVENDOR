@@ -41,6 +41,8 @@ const cleanPhone = (phone) => {
   return digits.length >= 7 && digits.length <= 15 ? digits : null;
 };
 const PHONE_ERROR = "Phone number must be 7–15 digits (include country code)";
+const DUPLICATE_EMAIL_MESSAGE =
+  "An account with this email already exists. Please log in or use a different email.";
 
 // The user fields the frontend is allowed to see.
 const publicUser = (u) => ({ id: u._id, name: u.name, email: u.email, phone: u.phone || "", role: u.role });
@@ -86,7 +88,7 @@ export const register = async (req, res) => {
 
     const normalizedEmail = email.trim().toLowerCase();
     if (await User.findOne({ email: normalizedEmail })) {
-      return res.status(400).json({ message: "Email already registered" });
+      return res.status(409).json({ message: DUPLICATE_EMAIL_MESSAGE });
     }
 
     const user = await User.create({
@@ -134,6 +136,12 @@ export const register = async (req, res) => {
     const accessToken = await startSession(res, user);
     res.status(201).json({ user: publicUser(user), accessToken });
   } catch (error) {
+    if (
+      error?.code === 11000 &&
+      (error.keyPattern?.email || error.keyValue?.email)
+    ) {
+      return res.status(409).json({ message: DUPLICATE_EMAIL_MESSAGE });
+    }
     res.status(500).json({ message: error.message });
   }
 };
@@ -151,6 +159,7 @@ export const login = async (req, res) => {
     if (!user || !(await user.comparePassword(password))) {
       return res.status(401).json({ message: "Invalid credentials" });
     }
+    if (user.deletedAt) return res.status(403).json({ message: "Account has been deleted" });
     if (user.isBanned) return res.status(403).json({ message: "Account has been banned" });
 
     const accessToken = await startSession(res, user);
@@ -173,6 +182,7 @@ export const refresh = async (req, res) => {
     if (!user || user.refreshToken !== sha256(token)) {
       return res.status(401).json({ message: "Invalid refresh token" });
     }
+    if (user.deletedAt) return res.status(403).json({ message: "Account has been deleted" });
     if (user.isBanned) return res.status(403).json({ message: "Account has been banned" });
 
     const accessToken = await startSession(res, user); // rotates the refresh token

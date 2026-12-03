@@ -13,6 +13,7 @@ export const protect = async (req, res, next) => {
     const decoded = jwt.verify(authHeader.split(" ")[1], process.env.JWT_SECRET);
     req.user = await User.findById(decoded.id).select("-password");
     if (!req.user) return res.status(401).json({ message: "User not found" });
+    if (req.user.deletedAt) return res.status(403).json({ message: "Account has been deleted" });
 
     // sessionVersion changes on password reset, which kills older access tokens.
     if (Number(decoded.sessionVersion ?? 0) !== Number(req.user.sessionVersion ?? 0)) {

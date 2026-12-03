@@ -4,6 +4,7 @@ import {
   getUserById,
   banUser,
   unbanUser,
+  deleteUser,
 } from "../controllers/userController.js";
 import { protect, authorize } from "../middleware/authMiddleware.js";
 
@@ -15,5 +16,6 @@ router.get("/", getAllUsers);
 router.get("/:id", getUserById);
 router.put("/:id/ban", banUser);
 router.put("/:id/unban", unbanUser);
+router.delete("/:id", deleteUser);
 
 export default router;

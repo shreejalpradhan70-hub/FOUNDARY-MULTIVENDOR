@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Loader2, Trash2 } from "lucide-react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { Button } from "@/components/ui/button";
@@ -19,6 +20,16 @@ import {
   TableRow,
   TableCell,
 } from "@/components/ui/table";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 
 export default function Users() {
   const { accessToken } = useAuth();
@@ -27,6 +38,9 @@ export default function Users() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [actionError, setActionError] = useState("");
+  const [deleteError, setDeleteError] = useState("");
+  const [userToDelete, setUserToDelete] = useState(null);
+  const [deletingUser, setDeletingUser] = useState(false);
 
   const [search, setSearch] = useState("");
   const [role, setRole] = useState("all");
@@ -73,6 +87,25 @@ export default function Users() {
       );
     } catch (err) {
       setActionError(err.message || "Failed to update user");
+    }
+  };
+
+  const handleDeleteUser = async () => {
+    if (!userToDelete || deletingUser) return;
+
+    setDeleteError("");
+    setDeletingUser(true);
+    try {
+      await api(`/users/${userToDelete._id}`, {
+        method: "DELETE",
+        accessToken,
+      });
+      setUsers((prev) => prev.filter((user) => user._id !== userToDelete._id));
+      setUserToDelete(null);
+    } catch (err) {
+      setDeleteError(err.message || "Failed to delete user");
+    } finally {
+      setDeletingUser(false);
     }
   };
 
@@ -146,13 +179,27 @@ export default function Users() {
                   </TableCell>
                   <TableCell className="text-right">
                     {user.role !== "admin" && (
-                      <Button
-                        size="sm"
-                        variant={user.isBanned ? "outline" : "destructive"}
-                        onClick={() => handleToggleBan(user)}
-                      >
-                        {user.isBanned ? "Unban" : "Ban"}
-                      </Button>
+                      <div className="flex justify-end gap-2">
+                        <Button
+                          size="sm"
+                          variant={user.isBanned ? "outline" : "destructive"}
+                          onClick={() => handleToggleBan(user)}
+                        >
+                          {user.isBanned ? "Unban" : "Ban"}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="border-destructive/50 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                          onClick={() => {
+                            setDeleteError("");
+                            setUserToDelete(user);
+                          }}
+                        >
+                          <Trash2 className="mr-1 h-4 w-4" />
+                          Delete
+                        </Button>
+                      </div>
                     )}
                   </TableCell>
                 </TableRow>
@@ -161,6 +208,53 @@ export default function Users() {
           </Table>
         </div>
       )}
+
+      <AlertDialog
+        open={Boolean(userToDelete)}
+        onOpenChange={(open) => {
+          if (!open && !deletingUser) {
+            setUserToDelete(null);
+            setDeleteError("");
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete this account?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {userToDelete?.name} will lose access and their profile will be
+              anonymized. Order, return, and payout history—including
+              historical order details—will be retained. Vendor products and
+              coupons will be disabled. This cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {deleteError && (
+            <p className="text-sm text-destructive">{deleteError}</p>
+          )}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deletingUser}>
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={deletingUser}
+              onClick={(event) => {
+                event.preventDefault();
+                handleDeleteUser();
+              }}
+            >
+              {deletingUser ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  Deleting...
+                </>
+              ) : (
+                "Delete account"
+              )}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

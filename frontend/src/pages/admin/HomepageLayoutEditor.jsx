@@ -11,7 +11,6 @@ import { GripVertical, ArrowUp, ArrowDown, Eye, EyeOff, Save, Plus, Trash2 } fro
 const AVAILABLE_TYPES = [
   { value: "hero", label: "Hero Banner" },
   { value: "trust", label: "Trust Strip" },
-  { value: "categories", label: "Categories Grid (Browse by mood)" },
   { value: "featured", label: "Featured / Curated Products" },
   { value: "bestsellers", label: "Bestsellers / New Arrivals" },
   { value: "promo", label: "Promo / Banner Card" },
@@ -34,7 +33,9 @@ export default function HomepageLayoutEditor() {
       try {
         const data = await api("/homepage", { accessToken });
         if (cancelled) return;
-        const list = Array.isArray(data?.sections) ? data.sections : [];
+        const list = Array.isArray(data?.sections)
+          ? data.sections.filter((section) => section.type !== "categories")
+          : [];
         setSections(list.sort((a, b) => (a.order ?? 0) - (b.order ?? 0)));
       } catch (err) {
         if (!cancelled) setError(err.message || "Failed to load homepage layout");
@@ -100,7 +101,9 @@ export default function HomepageLayoutEditor() {
         accessToken,
         body: { sections },
       });
-      const list = Array.isArray(res?.sections) ? res.sections : sections;
+      const list = Array.isArray(res?.sections)
+        ? res.sections.filter((section) => section.type !== "categories")
+        : sections;
       setSections(list.sort((a, b) => (a.order ?? 0) - (b.order ?? 0)));
       setMessage("Homepage building blocks saved successfully!");
     } catch (err) {

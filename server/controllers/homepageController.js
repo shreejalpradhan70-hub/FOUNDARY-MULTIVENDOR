@@ -1,10 +1,16 @@
 import HomepageLayout from "../models/HomepageLayout.js";
 
+const withoutCategorySections = (sections) =>
+  sections.filter((section) => section.type !== "categories");
+
 export const getPublicHomepageLayout = async (req, res) => {
   try {
     const layout = await HomepageLayout.getSingleton();
     res.set("Cache-Control", "public, max-age=5, stale-while-revalidate=30");
-    res.json(layout);
+    res.json({
+      ...layout.toObject(),
+      sections: withoutCategorySections(layout.sections),
+    });
   } catch (error) {
     console.error("Get public homepage layout error:", error);
     res.status(500).json({ message: error.message || "Failed to load homepage layout" });
@@ -14,7 +20,10 @@ export const getPublicHomepageLayout = async (req, res) => {
 export const getHomepageLayout = async (req, res) => {
   try {
     const layout = await HomepageLayout.getSingleton();
-    res.json(layout);
+    res.json({
+      ...layout.toObject(),
+      sections: withoutCategorySections(layout.sections),
+    });
   } catch (error) {
     console.error("Get homepage layout error:", error);
     res.status(500).json({ message: error.message || "Failed to load homepage layout" });
@@ -29,7 +38,7 @@ export const updateHomepageLayout = async (req, res) => {
     }
 
     const layout = await HomepageLayout.getSingleton();
-    layout.sections = sections.map((s, index) => ({
+    layout.sections = withoutCategorySections(sections).map((s, index) => ({
       id: String(s.id || `section-${index}`).trim(),
       type: String(s.type || "banner").trim(),
       title: String(s.title || "").trim(),

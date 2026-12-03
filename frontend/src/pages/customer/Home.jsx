@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowRight, ArrowUpRight, ChevronRight, Sparkles } from "lucide-react";
+import { ArrowRight, ChevronRight, Sparkles } from "lucide-react";
 import { api } from "@/lib/api";
 import { cloudinaryImage } from "@/lib/cloudinary";
 import { getFinalPrice } from "@/lib/utils";
@@ -167,7 +167,6 @@ export default function Home() {
   const [featured, setFeatured] = useState([]);
   const [newest, setNewest] = useState([]);
   const [bestsellers, setBestsellers] = useState([]);
-  const [categories, setCategories] = useState([]);
   const [homeAds, setHomeAds] = useState([]);
   const [hero, setHero] = useState(DEFAULT_HERO);
   const [promo, setPromo] = useState(DEFAULT_PROMO);
@@ -181,7 +180,6 @@ export default function Home() {
       api("/products?limit=8&compact=true&includeTotal=false&section=featured"),
       api("/products?limit=8&compact=true&includeTotal=false&sort=newest"),
       api("/products?limit=8&compact=true&includeTotal=false&section=bestsellers"),
-      api("/categories"),
       api("/ads"),
       api("/settings/public"),
       api("/homepage/public"),
@@ -194,23 +192,19 @@ export default function Home() {
       setNewest(list(results[1]));
       setBestsellers(list(results[2]));
 
-      const cats = list(results[3]);
-      const parents = cats.filter((c) => !c.parentCategory);
-      setCategories(parents.length ? parents.slice(0, 4) : []);
-
-      const ads = list(results[4]).filter(
+      const ads = list(results[3]).filter(
         (ad) => ad.isActive !== false && (ad.position === "homepage" || !ad.position),
       );
       setHomeAds(ads);
 
-      if (results[5].status === "fulfilled" && results[5].value) {
-        const s = results[5].value;
+      if (results[4].status === "fulfilled" && results[4].value) {
+        const s = results[4].value;
         if (s.hero) setHero({ ...DEFAULT_HERO, ...s.hero });
         if (s.promo) setPromo({ ...DEFAULT_PROMO, ...s.promo });
       }
 
-      if (results[6].status === "fulfilled" && results[6].value?.sections) {
-        const layoutSections = Array.isArray(results[6].value.sections) ? results[6].value.sections : [];
+      if (results[5].status === "fulfilled" && results[5].value?.sections) {
+        const layoutSections = Array.isArray(results[5].value.sections) ? results[5].value.sections : [];
         setSections(layoutSections.filter((s) => s.visible !== false).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)));
       }
 
@@ -221,16 +215,6 @@ export default function Home() {
       cancelled = true;
     };
   }, []);
-
-  const categoryTiles =
-    categories.length >= 4
-      ? categories.slice(0, 4).map((c) => ({
-          name: c.name,
-          line: c.description || "Explore our collection",
-          image: c.image || c.banner || "https://images.unsplash.com/photo-1492684223066-81342ee5ff30?w=900",
-          id: c._id,
-        }))
-      : [];
 
   const topAds = homeAds.slice(0, 1);
   const midAds = homeAds.length > 1 ? homeAds.slice(1) : homeAds;
@@ -291,51 +275,6 @@ export default function Home() {
               <i className="mr-1.5 text-[15px] not-italic text-primary">✓</i> Help from real people
             </span>
           </div>
-        );
-
-      case "categories":
-        return (
-          <section key={section.id || idx} className="mx-auto max-w-310 px-6 pb-12 pt-20 sm:px-8">
-            <div className="mb-10 flex items-end justify-between gap-4">
-              <div>
-                <p className="mb-1.5 text-[11px] text-muted-foreground">{secSubtitle || "A good place to begin"}</p>
-                <h2 className="font-heading text-[28px] font-bold tracking-tight text-foreground sm:text-[32px]">
-                  {secTitle || "Browse by mood"}
-                </h2>
-              </div>
-              <Link
-                to="/categories"
-                className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-primary transition-colors hover:opacity-80"
-              >
-                All departments <ArrowRight size={17} />
-              </Link>
-            </div>
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-4">
-              {categoryTiles.map((item, index) => (
-                <Link
-                  key={item.name + index}
-                  to={
-                    item.id
-                      ? `/products?category=${item.id}`
-                      : `/products?search=${encodeURIComponent(item.name)}`
-                  }
-                  className="group relative flex min-h-55 flex-col justify-end overflow-hidden rounded-lg bg-cover bg-center p-4 text-primary-foreground sm:min-h-65"
-                  style={{
-                    backgroundImage: `linear-gradient(0deg, color-mix(in srgb, var(--foreground) 55%, transparent), transparent 74%), url("${item.image}")`,
-                  }}
-                >
-                  <span className="text-[11px] opacity-80">{item.line}</span>
-                  <strong className="mt-0.5 font-heading text-lg font-bold tracking-tight sm:text-xl">
-                    {item.name}
-                  </strong>
-                  <ArrowUpRight
-                    className="absolute right-3 top-3 opacity-80 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
-                    size={19}
-                  />
-                </Link>
-              ))}
-            </div>
-          </section>
         );
 
       case "featured":
@@ -419,15 +358,14 @@ export default function Home() {
           {/* Default fallback layout if no builder sections saved yet */}
           {renderSection({ type: "hero" }, 0)}
           {renderSection({ type: "trust" }, 1)}
-          {renderSection({ type: "categories" }, 2)}
-          {renderSection({ type: "featured" }, 3)}
+          {renderSection({ type: "featured" }, 2)}
           {midAds.length > 0 && (
             <div className="mx-auto max-w-310 px-6 py-6 sm:px-8">
               <AdBanner ads={midAds} variant={midAds.length > 1 ? "carousel" : "banner"} />
             </div>
           )}
-          {renderSection({ type: "promo" }, 4)}
-          {renderSection({ type: "bestsellers" }, 5)}
+          {renderSection({ type: "promo" }, 3)}
+          {renderSection({ type: "bestsellers" }, 4)}
         </>
       )}
 
