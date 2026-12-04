@@ -36,12 +36,15 @@ export function ProductCarousel({
   };
 
   useEffect(() => {
-    updateArrows();
     const el = trackRef.current;
     if (!el) return;
+
+    const resizeObserver = new ResizeObserver(updateArrows);
+    resizeObserver.observe(el);
     el.addEventListener("scroll", updateArrows, { passive: true });
     window.addEventListener("resize", updateArrows);
     return () => {
+      resizeObserver.disconnect();
       el.removeEventListener("scroll", updateArrows);
       window.removeEventListener("resize", updateArrows);
     };
