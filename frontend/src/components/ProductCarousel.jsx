@@ -24,13 +24,15 @@ export function ProductCarousel({
   className = "",
 }) {
   const trackRef = useRef(null);
+  const dimensionsRef = useRef({ clientWidth: 0, scrollWidth: 0 });
   const [canLeft, setCanLeft] = useState(false);
   const [canRight, setCanRight] = useState(false);
 
   const updateArrows = () => {
     const el = trackRef.current;
     if (!el) return;
-    const { scrollLeft, scrollWidth, clientWidth } = el;
+    const { clientWidth, scrollWidth } = dimensionsRef.current;
+    const { scrollLeft } = el;
     setCanLeft(scrollLeft > 8);
     setCanRight(scrollLeft + clientWidth < scrollWidth - 8);
   };
@@ -39,21 +41,29 @@ export function ProductCarousel({
     const el = trackRef.current;
     if (!el) return;
 
-    const resizeObserver = new ResizeObserver(updateArrows);
+    const updateDimensions = () => {
+      dimensionsRef.current = {
+        clientWidth: el.clientWidth,
+        scrollWidth: el.scrollWidth,
+      };
+      updateArrows();
+    };
+    const resizeObserver = new ResizeObserver(updateDimensions);
     resizeObserver.observe(el);
     el.addEventListener("scroll", updateArrows, { passive: true });
-    window.addEventListener("resize", updateArrows);
     return () => {
       resizeObserver.disconnect();
       el.removeEventListener("scroll", updateArrows);
-      window.removeEventListener("resize", updateArrows);
     };
-  }, [products]);
+  }, [products, cardWidth]);
 
   const scrollBy = (dir) => {
     const el = trackRef.current;
     if (!el) return;
-    const amount = Math.min(el.clientWidth * 0.85, cardWidth * 2.5);
+    const amount = Math.min(
+      dimensionsRef.current.clientWidth * 0.85,
+      cardWidth * 2.5
+    );
     el.scrollBy({ left: dir * amount, behavior: "smooth" });
   };
 
