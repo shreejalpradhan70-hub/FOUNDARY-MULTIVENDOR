@@ -1,10 +1,18 @@
 import { notifyEmail } from "../utils/notify.js";
 import Vendor from "../models/Vendor.js";
 import User from "../models/User.js";
+import Settings from "../models/Settings.js";
 
 // Admin: create a vendor account (user + vendor profile, already approved)
 export const createVendor = async (req, res) => {
   try {
+    const settings = await Settings.getSingleton();
+    if (settings.vendorRegistrationEnabled === false) {
+      return res.status(403).json({
+        message: "Vendor registration is currently disabled by the administrator",
+      });
+    }
+
     const { name, email, password, storeName, phone } = req.body;
 
     if (!name || !String(name).trim()) {

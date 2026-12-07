@@ -157,8 +157,8 @@ export default function Settings() {
       });
       setMessage(
         vendorEnabled
-          ? "Settings saved. Vendor registration is enabled."
-          : "Settings saved. Vendor registration is disabled — new seller accounts cannot be created."
+          ? "Settings saved. Vendor account creation is enabled."
+          : "Settings saved. Vendor account creation is disabled — no new seller accounts can be created."
       );
     } catch (err) {
       setError(err.message || "Failed to save settings");
@@ -247,10 +247,10 @@ export default function Settings() {
                   className="mt-0.5 size-4 accent-primary"
                 />
                 <span>
-                  <span className="font-medium block">Allow vendor registration</span>
+                  <span className="font-medium block">Allow vendor account creation</span>
                   <span className="text-muted-foreground text-xs">
-                    When disabled, new users cannot create a vendor/seller account
-                    from the public registration page. Existing vendors are unaffected.
+                    When disabled, neither public registration nor admins can create
+                    new vendor/seller accounts. Existing vendors are unaffected.
                   </span>
                 </span>
               </label>
