@@ -14,9 +14,9 @@ services:
       NODE_ENV: production
       PORT: 5000
       MONGO_URI: mongodb://mongo:27017/foundry
-      CLIENT_URL: http://localhost:5173
-      JWT_SECRET: change-this-to-a-long-random-production-secret
-      JWT_REFRESH_SECRET: change-this-to-a-different-long-random-secret
+      CLIENT_URL: ${CLIENT_URL:?Set CLIENT_URL to the frontend origin}
+      JWT_SECRET: ${JWT_SECRET:?Set a unique JWT_SECRET}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?Set a separate JWT_REFRESH_SECRET}
       RATE_LIMIT_REDIS_URL:
     depends_on:
       - mongo

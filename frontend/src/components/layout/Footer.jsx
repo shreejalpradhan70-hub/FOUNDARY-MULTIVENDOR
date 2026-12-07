@@ -16,7 +16,10 @@ function Footer() {
 
     setStatus({ loading: true, message: "", error: false });
     try {
-      const res = await api.post("/newsletter/subscribe", { email });
+      const res = await api("/newsletter/subscribe", {
+        method: "POST",
+        body: { email },
+      });
       setStatus({ loading: false, message: res.message || "Subscribed successfully!", error: false });
       setEmail("");
     } catch (err) {

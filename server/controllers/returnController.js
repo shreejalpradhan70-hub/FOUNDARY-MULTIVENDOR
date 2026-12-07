@@ -7,9 +7,17 @@ export const createReturnRequest = async (req, res) => {
   try {
     const { orderId, orderItemId, reason, details } = req.body;
 
-    if (!orderId || !orderItemId || !reason?.trim()) {
+    if (
+      !orderId ||
+      !orderItemId ||
+      typeof reason !== "string" ||
+      !reason.trim() ||
+      reason.length > 200 ||
+      (details != null &&
+        (typeof details !== "string" || details.length > 2000))
+    ) {
       return res.status(400).json({
-        message: "orderId, orderItemId, and reason are required",
+        message: "Provide a return reason of up to 200 characters and valid details",
       });
     }
 
@@ -29,29 +37,49 @@ export const createReturnRequest = async (req, res) => {
         message: "Returns are only allowed for delivered items",
       });
     }
+    if (
+      !item.deliveredAt ||
+      item.deliveredAt.getTime() < Date.now() - 7 * 24 * 60 * 60 * 1000
+    ) {
+      return res.status(400).json({
+        message: "Returns must be requested within 7 days of delivery",
+      });
+    }
 
     const existing = await ReturnRequest.findOne({
       order: orderId,
       orderItemId,
-      status: { $in: ["pending", "approved"] },
     });
-    if (existing) {
+    if (existing && ["pending", "approved", "refunded"].includes(existing.status)) {
       return res.status(400).json({ message: "Return already requested for this item" });
     }
 
-    const request = await ReturnRequest.create({
+    const request = existing || new ReturnRequest({
       order: order._id,
       user: req.user._id,
       vendor: item.vendor,
       orderItemId: item._id,
       product: item.product,
-      reason: reason.trim(),
-      details: details || "",
-      refundAmount: item.subtotal || 0,
     });
+    request.reason = reason.trim();
+    request.details = String(details || "");
+    request.refundAmount = Math.max(
+      0,
+      Math.round((Number(item.subtotal || 0) - Number(item.couponDiscount || 0)) * 100) /
+        100
+    );
+    request.status = "pending";
+    request.adminNote = "";
+    request.refundReference = "";
+    await request.save();
 
     res.status(201).json(request);
   } catch (error) {
+    if (error.code === 11000) {
+      return res.status(409).json({
+        message: "Return already requested for this item",
+      });
+    }
     res.status(500).json({ message: error.message });
   }
 };
@@ -105,7 +133,7 @@ export const getAllReturns = async (req, res) => {
 
 export const updateReturnStatus = async (req, res) => {
   try {
-    const { status, adminNote } = req.body;
+    const { status, adminNote, refundReference } = req.body;
     const allowed = ["approved", "rejected", "refunded", "cancelled"];
     if (!allowed.includes(status)) {
       return res.status(400).json({ message: "Invalid status" });
@@ -125,20 +153,21 @@ export const updateReturnStatus = async (req, res) => {
         message: `Return is already "${request.status}" and cannot be changed to "${status}"`,
       });
     }
+    if (status === "refunded" && !String(refundReference || "").trim()) {
+      return res.status(400).json({
+        message: "A completed refund reference is required",
+      });
+    }
 
     request.status = status;
     if (adminNote != null) request.adminNote = adminNote;
 
-    // Restock exactly once when the return is accepted (approved).
-    // "refunded" does not re-restock — prevents double inventory inflation.
-    // NOTE: actual payment-provider refund remains a manual/admin action;
-    // this only marks state and restores inventory.
     if (
-      status === "approved" &&
+      status === "refunded" &&
       request.product &&
       !request.stockRestored
     ) {
-      const order = await Order.findById(request.order);
+      const order = await Order.findById(request.order?._id || request.order);
       const item = order?.items?.id(request.orderItemId);
       const qty = item?.quantity || 1;
       const key = String(item?.variantKey || "").trim();
@@ -164,6 +193,12 @@ export const updateReturnStatus = async (req, res) => {
 
     if (status === "refunded" && !request.refundedAt) {
       request.refundedAt = new Date();
+      request.refundReference = String(refundReference).trim();
+      const order = await Order.findById(request.order?._id || request.order);
+      if (order?.paymentStatus === "paid") {
+        order.paymentStatus = "refund_pending";
+        await order.save();
+      }
     }
 
     await request.save();

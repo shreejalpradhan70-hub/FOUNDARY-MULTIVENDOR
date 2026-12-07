@@ -51,22 +51,11 @@ export default function ForgotPassword() {
               />
             </div>
 
-            {message && (
-              <div className="space-y-2">
-                <p className="text-sm text-success">{message}</p>
-                <Link
-                  to="/reset-password"
-                  state={{ email }}
-                  className="text-sm underline hover:text-foreground"
-                >
-                  Enter your reset code
-                </Link>
-              </div>
-            )}
+            {message && <p className="text-sm text-success">{message}</p>}
             {error && <p className="text-sm text-destructive">{error}</p>}
 
             <Button type="submit" className="w-full" disabled={loading}>
-              {loading ? "Sending..." : "Send Reset Code"}
+              {loading ? "Sending..." : "Send Reset Link"}
             </Button>
           </form>
 

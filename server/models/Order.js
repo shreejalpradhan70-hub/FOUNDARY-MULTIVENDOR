@@ -18,6 +18,7 @@ const orderItemSchema = new mongoose.Schema({
   variantKey: { type: String, default: "" },
   variantLabel: { type: String, default: "" },
   subtotal: { type: Number, default: 0 },
+  couponDiscount: { type: Number, default: 0, min: 0 },
   // Platform cut on this line (from product subtotal)
   platformCommission: { type: Number, default: 0 },
   // Vendor keeps this after commission
@@ -29,6 +30,7 @@ const orderItemSchema = new mongoose.Schema({
   },
   cancellationReason: { type: String, default: "" },
   trackingNumber: { type: String, default: "" },
+  deliveredAt: { type: Date, default: null },
   stockRestored: { type: Boolean, default: false },
 });
 

@@ -9,6 +9,7 @@ import {
   updateOrderStatus,
   getAllOrders,
   cancelOrder,
+  markCodCollected,
 } from "../controllers/orderController.js";
 
 import {
@@ -106,6 +107,13 @@ router.get(
   protect,
   authorize("admin"),
   getAllOrders
+);
+
+router.put(
+  "/:id/cod-collected",
+  protect,
+  authorize("admin"),
+  markCodCollected
 );
 
 // =====================================================

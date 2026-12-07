@@ -20,7 +20,6 @@ import { MapPin, Loader2, Search, X } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { api } from "@/lib/api";
 import { formatNominatimAddress } from "@/lib/location";
-import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 
 import {
   MapContainer,
@@ -221,7 +220,6 @@ function LocationDialog({ vendor, open, onOpenChange, accessToken, onSaved }) {
   const [searchingLocation, setSearchingLocation] = useState(false);
   const [searchError, setSearchError] = useState("");
   const [showSearchResults, setShowSearchResults] = useState(false);
-  const debouncedSearchQuery = useDebouncedValue(searchQuery, 250);
 
   useEffect(() => {
     if (!vendor) return;
@@ -268,26 +266,12 @@ function LocationDialog({ vendor, open, onOpenChange, accessToken, onSaved }) {
 
       const params = new URLSearchParams({
         q: query,
-        format: "json",
-        addressdetails: "1",
         limit: "6",
-        countrycodes: "np",
       });
 
-      const response = await fetch(
-        `https://nominatim.openstreetmap.org/search?${params.toString()}`,
-        {
-          method: "GET",
-          headers: {
-            Accept: "application/json",
-            "User-Agent": "MarketplaceApp/1.0",
-          },
-        }
-      );
-
-      if (!response.ok) throw new Error("Location search failed.");
-
-      const results = await response.json();
+      const results = await api(`/geocoding/search?${params.toString()}`, {
+        accessToken,
+      });
 
       if (!Array.isArray(results) || results.length === 0) {
         setSearchResults([]);
@@ -306,21 +290,6 @@ function LocationDialog({ vendor, open, onOpenChange, accessToken, onSaved }) {
       setSearchingLocation(false);
     }
   };
-
-  // Live search as the user types (debounced)
-  useEffect(() => {
-    if (!open) return;
-    const term = debouncedSearchQuery.trim();
-    if (term.length < 2) {
-      setSearchResults([]);
-      setSearchError("");
-      if (!term) setShowSearchResults(false);
-      setSearchingLocation(false);
-      return;
-    }
-    searchLocation(term);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debouncedSearchQuery, open]);
 
   const handleSearchKeyDown = (event) => {
     if (event.key === "Enter") {
@@ -401,8 +370,8 @@ function LocationDialog({ vendor, open, onOpenChange, accessToken, onSaved }) {
                 onChange={(e) => {
                   setSearchQuery(e.target.value);
                   setSearchError("");
-                  if (e.target.value.trim()) setShowSearchResults(true);
-                  else setShowSearchResults(false);
+                  setSearchResults([]);
+                  setShowSearchResults(false);
                 }}
                 onKeyDown={handleSearchKeyDown}
                 onFocus={() => {
@@ -425,6 +394,15 @@ function LocationDialog({ vendor, open, onOpenChange, accessToken, onSaved }) {
                 </button>
               )}
             </div>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => searchLocation()}
+              disabled={searchingLocation}
+            >
+              <Search className="mr-2 h-4 w-4" />
+              Search
+            </Button>
           </div>
 
           {showSearchResults && (

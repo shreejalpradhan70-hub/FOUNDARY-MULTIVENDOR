@@ -1,17 +1,28 @@
 import Payout from "../models/Payout.js";
 import Order from "../models/Order.js";
 import Vendor from "../models/Vendor.js";
+import ReturnRequest from "../models/ReturnRequest.js";
+
+const PAYOUT_HOLD_DAYS = 7;
 
 /**
- * Unpaid earnings for a vendor = sum of vendorEarnings on non-cancelled
- * delivered/processing items not yet in a paid payout (simplified: total
- * earnings minus sum of paid payouts).
+ * Available earnings include only paid, delivered lines past the hold and
+ * subtract all payout requests that are still allocated.
  */
-async function computeVendorBalance(vendorId) {
+export async function computeVendorBalance(vendorId) {
   const orders = await Order.find({
     "items.vendor": vendorId,
-    status: { $ne: "cancelled" },
+    paymentStatus: "paid",
   });
+  const openReturns = await ReturnRequest.find({
+    vendor: vendorId,
+    status: { $in: ["pending", "approved"] },
+    order: { $in: orders.map((order) => order._id) },
+  }).select("orderItemId");
+  const heldItemIds = new Set(
+    openReturns.map((request) => String(request.orderItemId))
+  );
+  const eligibleBefore = Date.now() - PAYOUT_HOLD_DAYS * 24 * 60 * 60 * 1000;
 
   let grossEarnings = 0;
   let commission = 0;
@@ -19,7 +30,14 @@ async function computeVendorBalance(vendorId) {
   for (const order of orders) {
     for (const item of order.items) {
       if (String(item.vendor) !== String(vendorId)) continue;
-      if (item.status === "cancelled") continue;
+      if (
+        item.status !== "delivered" ||
+        !item.deliveredAt ||
+        item.deliveredAt.getTime() > eligibleBefore ||
+        heldItemIds.has(String(item._id))
+      ) {
+        continue;
+      }
       grossEarnings += Number(item.vendorEarnings) || 0;
       commission += Number(item.platformCommission) || 0;
     }
@@ -98,34 +116,57 @@ export const createPayout = async (req, res) => {
       return res.status(400).json({ message: "vendorId required" });
     }
 
-    const vendor = await Vendor.findById(vendorId);
-    if (!vendor) return res.status(404).json({ message: "Vendor not found" });
-
-    const balance = await computeVendorBalance(vendor._id);
-    const payAmount =
-      amount != null ? Number(amount) : balance.available;
-
-    if (!Number.isFinite(payAmount) || payAmount <= 0) {
-      return res.status(400).json({ message: "Invalid payout amount" });
-    }
-    if (payAmount > balance.available + 0.01) {
-      return res.status(400).json({
-        message: `Amount exceeds available balance (RS ${balance.available})`,
+    const now = new Date();
+    const lockUntil = new Date(now.getTime() + 2 * 60 * 1000);
+    const vendor = await Vendor.findOneAndUpdate(
+      {
+        _id: vendorId,
+        status: "approved",
+        $or: [
+          { payoutLockUntil: null },
+          { payoutLockUntil: { $lt: now } },
+        ],
+      },
+      { $set: { payoutLockUntil: lockUntil } },
+      { new: true }
+    );
+    if (!vendor) {
+      return res.status(409).json({
+        message: "Vendor is unavailable or a payout request is already being processed",
       });
     }
 
-    const payout = await Payout.create({
-      vendor: vendor._id,
-      amount: Math.round(payAmount * 100) / 100,
-      platformCommission: 0,
-      status: "pending",
-      method: method || "bank_transfer",
-      reference: reference || "",
-      note: note || "",
-      createdBy: req.user._id,
-    });
+    try {
+      const balance = await computeVendorBalance(vendor._id);
+      const payAmount = amount != null ? Number(amount) : balance.available;
+      const roundedAmount = Math.round(payAmount * 100) / 100;
 
-    res.status(201).json(payout);
+      if (!Number.isFinite(payAmount) || roundedAmount <= 0) {
+        return res.status(400).json({ message: "Invalid payout amount" });
+      }
+      if (roundedAmount > balance.available) {
+        return res.status(400).json({
+          message: `Amount exceeds available balance (RS ${balance.available})`,
+        });
+      }
+
+      const payout = await Payout.create({
+        vendor: vendor._id,
+        amount: roundedAmount,
+        platformCommission: 0,
+        status: "pending",
+        method: method || "bank_transfer",
+        reference: reference || "",
+        note: note || "",
+        createdBy: req.user._id,
+      });
+      return res.status(201).json(payout);
+    } finally {
+      await Vendor.updateOne(
+        { _id: vendor._id, payoutLockUntil: lockUntil },
+        { $set: { payoutLockUntil: null } }
+      );
+    }
   } catch (error) {
     res.status(500).json({ message: error.message });
   }

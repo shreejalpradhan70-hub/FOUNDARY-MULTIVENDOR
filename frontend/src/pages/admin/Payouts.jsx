@@ -73,7 +73,9 @@ export default function AdminPayouts() {
     <div>
       <h1 className="mb-2 text-2xl font-bold">Vendor payouts</h1>
       <p className="mb-6 text-sm text-muted-foreground">
-        Platform keeps commission; pay vendors their earnings after sales.
+        Only paid, delivered orders become eligible after a 7-day hold. Open
+        return requests keep the affected items on hold. COD orders require an
+        admin collection reference before they can qualify.
       </p>
       {error && <p className="mb-4 text-sm text-destructive">{error}</p>}
 

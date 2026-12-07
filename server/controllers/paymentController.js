@@ -42,6 +42,11 @@ const assertPayable = (order, method) => {
     err.statusCode = 400;
     throw err;
   }
+  if (order.items.some((item) => item.status === "cancelled")) {
+    const err = new Error("Cannot pay an order with cancelled items");
+    err.statusCode = 400;
+    throw err;
+  }
 };
 
 const getStoredPaymentReference = (order, method) => {
@@ -392,12 +397,22 @@ export const verifyPayment = async (req, res) => {
         }
 
         await ensureNoPaymentReplay(order, "khalti", pidx);
-        order.paymentStatus = "paid";
+        const refundReviewRequired =
+          order.paymentStatus === "refund_pending" ||
+          order.items.some((item) => item.status === "cancelled");
+        order.paymentStatus = refundReviewRequired ? "refund_pending" : "paid";
         order.paymentProviderData = {
           ...(order.paymentProviderData || {}),
           lookup,
         };
         await order.save();
+        if (refundReviewRequired) {
+          return res.status(409).json({
+            success: false,
+            message:
+              "Payment was confirmed after cancellation; a manual refund is required",
+          });
+        }
         try {
           const u = await User.findById(order.user).select("email");
           if (u?.email) {
@@ -518,12 +533,22 @@ export const verifyPayment = async (req, res) => {
         }
 
         await ensureNoPaymentReplay(order, "esewa", transactionUuid);
-        order.paymentStatus = "paid";
+        const refundReviewRequired =
+          order.paymentStatus === "refund_pending" ||
+          order.items.some((item) => item.status === "cancelled");
+        order.paymentStatus = refundReviewRequired ? "refund_pending" : "paid";
         order.paymentProviderData = {
           ...(order.paymentProviderData || {}),
           status: statusData,
         };
         await order.save();
+        if (refundReviewRequired) {
+          return res.status(409).json({
+            success: false,
+            message:
+              "Payment was confirmed after cancellation; a manual refund is required",
+          });
+        }
         try {
           const u = await User.findById(order.user).select("email");
           if (u?.email) {

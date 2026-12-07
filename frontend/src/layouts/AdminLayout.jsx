@@ -15,6 +15,8 @@ const navItems = [
   { label: "Manage Vendors", to: "/admin/vendors/manage", icon: MapPin },
   { label: "Ads & Banners", to: "/admin/ads", icon: Image },
   { label: "Orders", to: "/admin/orders", icon: ShoppingBag },
+  { label: "Products", to: "/admin/products", icon: Tag },
+  { label: "Returns", to: "/admin/returns", icon: ShoppingBag },
   { label: "Coupons", to: "/admin/coupons", icon: TicketPercent },
   { label: "Payouts", to: "/admin/payouts", icon: Wallet },
   { label: "Homepage Layout", to: "/admin/homepage-layout", icon: LayoutTemplate },

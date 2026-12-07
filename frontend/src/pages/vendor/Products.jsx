@@ -85,7 +85,7 @@ export default function Products() {
     stock: "",
     category: "",
     images: [],
-    isPublished: true,
+    isPublished: false,
     discountPercentage: "",
     hasVariants: false,
     variants: [],
@@ -113,7 +113,7 @@ export default function Products() {
       stock: "",
       category: "",
       images: [],
-      isPublished: true,
+      isPublished: false,
       discountPercentage: "",
       hasVariants: false,
       variants: [],
@@ -1314,7 +1314,17 @@ export default function Products() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="published">Published</SelectItem>
+                    <SelectItem
+                      value="published"
+                      disabled={
+                        !editingProduct ||
+                        !["approved", undefined, null].includes(
+                          editingProduct.moderationStatus
+                        )
+                      }
+                    >
+                      Published
+                    </SelectItem>
                     <SelectItem value="draft">Draft</SelectItem>
                   </SelectContent>
                 </Select>
@@ -1392,9 +1402,21 @@ export default function Products() {
                 </TableCell>
                 <TableCell>
                   <Badge
-                    variant={product.isPublished ? "default" : "secondary"}
+                    variant={
+                      product.moderationStatus === "rejected"
+                        ? "destructive"
+                        : product.isPublished
+                          ? "default"
+                          : "secondary"
+                    }
                   >
-                    {product.isPublished ? "Published" : "Draft"}
+                    {product.moderationStatus === "pending"
+                      ? "Pending review"
+                      : product.moderationStatus === "rejected"
+                        ? "Rejected"
+                        : product.isPublished
+                          ? "Published"
+                          : "Draft"}
                   </Badge>
                 </TableCell>
                 <TableCell className="space-x-2 text-right">

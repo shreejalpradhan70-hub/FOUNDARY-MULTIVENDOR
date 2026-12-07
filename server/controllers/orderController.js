@@ -4,9 +4,15 @@ import Product from "../models/Product.js";
 import Vendor from "../models/Vendor.js";
 import Settings from "../models/Settings.js";
 import Coupon from "../models/Coupon.js";
+import CouponRedemption from "../models/CouponRedemption.js";
 import User from "../models/User.js";
 import { notifyEmail, orderSummaryHtml } from "../utils/notify.js";
 import { httpError } from "../utils/httpError.js";
+import {
+  allocateCouponDiscount,
+  computeCouponDiscount,
+} from "../utils/couponPricing.js";
+import { lookupAddress } from "./geocodingController.js";
 
 /**
  * Decrement product + variant stock atomically.
@@ -90,6 +96,36 @@ async function reserveStock(items) {
   return reserved;
 }
 
+async function restoreReservedStock(reservedLines) {
+  const rollbackErrors = [];
+  for (const line of [...reservedLines].reverse()) {
+    try {
+      if (line.variantKey) {
+        await Product.findOneAndUpdate(
+          { _id: line.productId, "variants.key": line.variantKey },
+          {
+            $inc: {
+              stock: line.quantity,
+              "variants.$[v].stock": line.quantity,
+            },
+          },
+          { arrayFilters: [{ "v.key": line.variantKey }] }
+        );
+      } else {
+        await Product.findByIdAndUpdate(line.productId, {
+          $inc: { stock: line.quantity },
+        });
+      }
+    } catch (error) {
+      rollbackErrors.push(error);
+    }
+  }
+  if (rollbackErrors.length) {
+    console.error("Stock reservation rollback failed", rollbackErrors);
+    throw new Error("Unable to roll back reserved inventory");
+  }
+}
+
 /**
  * Restore product + variant stock for cancelled line items
  * that have not been restored yet. Sets item.stockRestored = true.
@@ -122,19 +158,38 @@ async function restoreStockForItems(orderItems) {
   }
 }
 
-function computeCouponDiscount(coupon, subtotal) {
-  if (!coupon || !coupon.isCurrentlyValid()) return 0;
-  if (subtotal < (coupon.minOrderAmount || 0)) return 0;
-  let discount = 0;
-  if (coupon.discountType === "fixed") {
-    discount = Number(coupon.discountValue) || 0;
-  } else {
-    discount = (subtotal * (Number(coupon.discountValue) || 0)) / 100;
-    if (coupon.maxDiscount != null) {
-      discount = Math.min(discount, Number(coupon.maxDiscount));
-    }
+async function reserveCouponUse(couponId, userId, perUserLimit) {
+  const limit = Math.max(1, Number(perUserLimit) || 1);
+  const updated = await CouponRedemption.findOneAndUpdate(
+    { coupon: couponId, user: userId, uses: { $lt: limit } },
+    { $inc: { uses: 1 } },
+    { new: true }
+  );
+  if (updated) return true;
+
+  try {
+    await CouponRedemption.create({ coupon: couponId, user: userId, uses: 1 });
+    return true;
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+    const retried = await CouponRedemption.findOneAndUpdate(
+      { coupon: couponId, user: userId, uses: { $lt: limit } },
+      { $inc: { uses: 1 } },
+      { new: true }
+    );
+    return Boolean(retried);
   }
-  return Math.round(Math.min(discount, subtotal) * 100) / 100;
+}
+
+async function releaseCouponUse(couponId, userId) {
+  const redemption = await CouponRedemption.findOneAndUpdate(
+    { coupon: couponId, user: userId, uses: { $gt: 0 } },
+    { $inc: { uses: -1 } },
+    { new: true }
+  );
+  if (redemption?.uses === 0) {
+    await CouponRedemption.deleteOne({ _id: redemption._id, uses: 0 });
+  }
 }
 
 // =====================================================
@@ -255,13 +310,31 @@ const validateShippingAddress = (shippingAddress) => {
     return "Complete shipping address is required";
   }
 
-  const { latitude, longitude } = shippingAddress;
-
-  if (!validateCoordinates(latitude, longitude)) {
-    return "Valid delivery latitude and longitude are required";
-  }
-
   return null;
+};
+
+const resolveShippingCoordinates = async (shippingAddress) => {
+  const query = [
+    shippingAddress.address,
+    shippingAddress.city,
+    shippingAddress.postalCode,
+    shippingAddress.country,
+  ]
+    .map((part) => String(part || "").trim())
+    .filter(Boolean)
+    .join(", ");
+  const results = await lookupAddress(query, 1);
+  const result = Array.isArray(results) ? results[0] : null;
+  if (!result || !validateCoordinates(result.lat, result.lon)) {
+    throw httpError(
+      "We could not verify this delivery address. Please add a more specific address.",
+      400
+    );
+  }
+  return {
+    latitude: Number(result.lat),
+    longitude: Number(result.lon),
+  };
 };
 
 // Shared populate helper so path always matches Order schema
@@ -277,6 +350,93 @@ const populateOrder = (query) => {
     });
 };
 
+export const vendorOrderView = (order, vendorId) => {
+    const data = typeof order.toObject === "function" ? order.toObject() : { ...order };
+    const vendorItems = data.items.filter(
+      (item) => String(item.vendor?._id || item.vendor) === String(vendorId)
+    );
+    const vendorDelivery = (data.delivery?.vendors || []).filter(
+      (entry) => String(entry.vendor?._id || entry.vendor) === String(vendorId)
+    );
+    const subtotal = roundMoney(
+      vendorItems.reduce((sum, item) => sum + Number(item.subtotal || 0), 0)
+    );
+    const discountAmount = roundMoney(
+      vendorItems.reduce((sum, item) => sum + Number(item.couponDiscount || 0), 0)
+    );
+    const deliveryFee = roundMoney(
+      vendorDelivery.reduce((sum, entry) => sum + Number(entry.fee || 0), 0)
+    );
+
+    return {
+      _id: data._id,
+      orderNumber: data.orderNumber,
+      createdAt: data.createdAt,
+      user: data.user ? { _id: data.user._id, name: data.user.name } : null,
+      items: vendorItems,
+      subtotal,
+      discountAmount,
+      deliveryFee,
+      totalAmount: roundMoney(subtotal - discountAmount + deliveryFee),
+      platformCommission: roundMoney(
+        vendorItems.reduce((sum, item) => sum + Number(item.platformCommission || 0), 0)
+      ),
+      vendorEarnings: roundMoney(
+        vendorItems.reduce((sum, item) => sum + Number(item.vendorEarnings || 0), 0)
+      ),
+      delivery: { totalFee: deliveryFee, vendors: vendorDelivery },
+      status: aggregateOrderStatus(vendorItems.map((item) => item.status)),
+      paymentMethod: data.paymentMethod,
+      paymentStatus: data.paymentStatus,
+      shippingAddress: data.shippingAddress,
+    };
+};
+
+function aggregateOrderStatus(statuses) {
+    if (statuses.length && statuses.every((status) => status === "cancelled")) {
+      return "cancelled";
+    }
+    if (
+      statuses.length &&
+      statuses.every((status) => status === "delivered" || status === "cancelled") &&
+      statuses.includes("delivered")
+    ) {
+      return "delivered";
+    }
+    if (statuses.includes("shipped")) return "shipped";
+    if (statuses.includes("processing")) return "processing";
+    return "pending";
+}
+
+function recalculateUnpaidOrder(order) {
+    const activeItems = order.items.filter((item) => item.status !== "cancelled");
+    const activeVendorIds = new Set(activeItems.map((item) => String(item.vendor)));
+    const deliveryVendors = (order.delivery?.vendors || []).filter((entry) =>
+      activeVendorIds.has(String(entry.vendor))
+    );
+    const subtotal = roundMoney(
+      activeItems.reduce((sum, item) => sum + Number(item.subtotal || 0), 0)
+    );
+    const discountAmount = roundMoney(
+      activeItems.reduce((sum, item) => sum + Number(item.couponDiscount || 0), 0)
+    );
+    const deliveryFee = roundMoney(
+      deliveryVendors.reduce((sum, entry) => sum + Number(entry.fee || 0), 0)
+    );
+
+    order.subtotal = subtotal;
+    order.discountAmount = discountAmount;
+    order.deliveryFee = deliveryFee;
+    order.totalAmount = roundMoney(subtotal - discountAmount + deliveryFee);
+    order.platformCommission = roundMoney(
+      activeItems.reduce((sum, item) => sum + Number(item.platformCommission || 0), 0)
+    );
+    order.vendorEarnings = roundMoney(
+      activeItems.reduce((sum, item) => sum + Number(item.vendorEarnings || 0), 0)
+    );
+    order.delivery = { totalFee: deliveryFee, vendors: deliveryVendors };
+}
+
 // =====================================================
 // Get Cart + Validate Products + Vendors
 // =====================================================
@@ -288,6 +448,21 @@ const getValidatedCart = async (userId) => {
     throw httpError("Cart is empty");
   }
 
+  const vendorIds = [
+    ...new Set(
+      cart.items
+        .map((item) => item.product?.vendor)
+        .filter(Boolean)
+        .map((id) => String(id))
+    ),
+  ];
+  const approvedVendors = await Vendor.find({
+    _id: { $in: vendorIds },
+    status: "approved",
+  });
+  const vendorById = new Map(
+    approvedVendors.map((vendor) => [String(vendor._id), vendor])
+  );
   const validatedItems = [];
 
   for (const item of cart.items) {
@@ -301,10 +476,7 @@ const getValidatedCart = async (userId) => {
       throw httpError(`Product has no valid vendor: ${product.title}`);
     }
 
-    const vendor = await Vendor.findOne({
-      _id: product.vendor,
-      status: "approved",
-    });
+    const vendor = vendorById.get(String(product.vendor));
 
     if (!vendor) {
       throw httpError(`Vendor is not currently approved for product: ${product.title}`);
@@ -456,20 +628,19 @@ const calculateOrderPricing = ({
 
 export const getDeliveryQuote = async (req, res) => {
   try {
-    const { latitude, longitude } = req.body;
-
-    if (!validateCoordinates(latitude, longitude)) {
-      return res.status(400).json({
-        message: "Valid delivery latitude and longitude are required",
-      });
+    const { shippingAddress } = req.body;
+    const shippingError = validateShippingAddress(shippingAddress);
+    if (shippingError) {
+      return res.status(400).json({ message: shippingError });
     }
+    const { latitude, longitude } = await resolveShippingCoordinates(shippingAddress);
 
     const { items } = await getValidatedCart(req.user._id);
 
     const pricing = calculateOrderPricing({
       items,
-      customerLatitude: Number(latitude),
-      customerLongitude: Number(longitude),
+      customerLatitude: latitude,
+      customerLongitude: longitude,
     });
 
     return res.json({
@@ -534,8 +705,8 @@ export const createOrder = async (req, res) => {
       });
     }
 
-    const customerLatitude = Number(shippingAddress.latitude);
-    const customerLongitude = Number(shippingAddress.longitude);
+    const { latitude: customerLatitude, longitude: customerLongitude } =
+      await resolveShippingCoordinates(shippingAddress);
 
     const { cart, items } = await getValidatedCart(req.user._id);
 
@@ -544,11 +715,8 @@ export const createOrder = async (req, res) => {
     const commissionPercentage = Number(settings.commissionPercentage) || 0;
     const rate = Math.min(100, Math.max(0, commissionPercentage)) / 100;
 
-    const orderItems = items.map(
+    let orderItems = items.map(
       ({ product, vendor, quantity, effectivePrice, lineSubtotal, variantKey, variantLabel }) => {
-        const lineCommission = Math.round(lineSubtotal * rate * 100) / 100;
-        const lineVendorEarnings =
-          Math.round((lineSubtotal - lineCommission) * 100) / 100;
         return {
           product: product._id,
           vendor: vendor._id,
@@ -559,8 +727,10 @@ export const createOrder = async (req, res) => {
           variantKey: variantKey || "",
           variantLabel: variantLabel || "",
           subtotal: lineSubtotal,
-          platformCommission: lineCommission,
-          vendorEarnings: lineVendorEarnings,
+          commissionRate: rate,
+          couponDiscount: 0,
+          platformCommission: 0,
+          vendorEarnings: 0,
           status: "pending",
           cancellationReason: "",
         };
@@ -573,25 +743,25 @@ export const createOrder = async (req, res) => {
       customerLongitude,
     });
 
-    const platformCommission =
-      Math.round(
-        orderItems.reduce((s, i) => s + (i.platformCommission || 0), 0) * 100
-      ) / 100;
-    const vendorEarnings =
-      Math.round(
-        orderItems.reduce((s, i) => s + (i.vendorEarnings || 0), 0) * 100
-      ) / 100;
-
     // Optional promo code (platform-wide or matching vendor)
     let discountAmount = 0;
     let appliedCoupon = null;
+    let userCouponReserved = false;
     const code = String(couponCode || "").trim().toUpperCase();
     if (code) {
       const coupon = await Coupon.findOne({ code });
       if (!coupon || !coupon.isCurrentlyValid()) {
         return res.status(400).json({ message: "Invalid or expired coupon code" });
       }
-      discountAmount = computeCouponDiscount(coupon, pricing.subtotal);
+      const eligibleItems = coupon.vendor
+        ? orderItems.filter(
+            (item) => String(item.vendor) === String(coupon.vendor)
+          )
+        : orderItems;
+      const eligibleSubtotal = roundMoney(
+        eligibleItems.reduce((sum, item) => sum + item.subtotal, 0)
+      );
+      discountAmount = computeCouponDiscount(coupon, eligibleSubtotal);
       if (discountAmount <= 0) {
         return res.status(400).json({
           message: `Coupon requires minimum order of RS ${coupon.minOrderAmount || 0}`,
@@ -599,6 +769,18 @@ export const createOrder = async (req, res) => {
       }
       appliedCoupon = coupon;
     }
+
+    orderItems = allocateCouponDiscount(
+      orderItems,
+      discountAmount,
+      appliedCoupon?.vendor || null
+    );
+    const platformCommission = roundMoney(
+      orderItems.reduce((sum, item) => sum + item.platformCommission, 0)
+    );
+    const vendorEarnings = roundMoney(
+      orderItems.reduce((sum, item) => sum + item.vendorEarnings, 0)
+    );
 
     const totalAmount = Math.round(
       (pricing.subtotal - discountAmount + pricing.deliveryFee) * 100
@@ -614,11 +796,26 @@ export const createOrder = async (req, res) => {
       }))
     );
 
-    // Atomically consume coupon usage limit (prevents concurrent over-use)
+    // Reserve coupon limits after inventory is reserved; compensate on failure.
     if (appliedCoupon) {
+      userCouponReserved = await reserveCouponUse(
+        appliedCoupon._id,
+        req.user._id,
+        appliedCoupon.perUserLimit
+      );
+      if (!userCouponReserved) {
+        await restoreReservedStock(reservedLines);
+        return res.status(400).json({
+          message: "You have reached this coupon's per-user usage limit",
+        });
+      }
+
+      const now = new Date();
       const couponFilter = {
         _id: appliedCoupon._id,
         isActive: true,
+        startsAt: { $lte: now },
+        $or: [{ expiresAt: null }, { expiresAt: { $gte: now } }],
       };
       if (appliedCoupon.usageLimit != null) {
         couponFilter.usedCount = { $lt: appliedCoupon.usageLimit };
@@ -629,27 +826,9 @@ export const createOrder = async (req, res) => {
         { new: true }
       );
       if (!couponUpdated) {
-        // Roll back stock and reject
-        for (const r of reservedLines.reverse()) {
-          try {
-            if (r.variantKey) {
-              await Product.findOneAndUpdate(
-                { _id: r.productId, "variants.key": r.variantKey },
-                {
-                  $inc: {
-                    stock: r.quantity,
-                    "variants.$[v].stock": r.quantity,
-                  },
-                },
-                { arrayFilters: [{ "v.key": r.variantKey }] }
-              );
-            } else {
-              await Product.findByIdAndUpdate(r.productId, {
-                $inc: { stock: r.quantity },
-              });
-            }
-          } catch (_) {}
-        }
+        await restoreReservedStock(reservedLines);
+        await releaseCouponUse(appliedCoupon._id, req.user._id);
+        userCouponReserved = false;
         return res.status(400).json({
           message: "Coupon usage limit reached",
         });
@@ -685,7 +864,7 @@ export const createOrder = async (req, res) => {
         couponCode: appliedCoupon ? appliedCoupon.code : "",
         coupon: appliedCoupon ? appliedCoupon._id : null,
         paymentMethod,
-        paymentStatus: paymentMethod === "cod" ? "pending" : "pending",
+        paymentStatus: "pending",
         status: "pending",
         stockReserved: true,
       };
@@ -703,27 +882,15 @@ export const createOrder = async (req, res) => {
             idempotencyKey,
           });
           if (existing) {
-            // Stock was reserved for this request but the order already exists —
-            // release this request's reservation; the winner owns the order.
-            for (const r of reservedLines.reverse()) {
-              try {
-                if (r.variantKey) {
-                  await Product.findOneAndUpdate(
-                    { _id: r.productId, "variants.key": r.variantKey },
-                    {
-                      $inc: {
-                        stock: r.quantity,
-                        "variants.$[v].stock": r.quantity,
-                      },
-                    },
-                    { arrayFilters: [{ "v.key": r.variantKey }] }
-                  );
-                } else {
-                  await Product.findByIdAndUpdate(r.productId, {
-                    $inc: { stock: r.quantity },
-                  });
-                }
-              } catch (_) {}
+            await restoreReservedStock(reservedLines);
+            if (appliedCoupon) {
+              await Coupon.findByIdAndUpdate(appliedCoupon._id, {
+                $inc: { usedCount: -1 },
+              });
+              if (userCouponReserved) {
+                await releaseCouponUse(appliedCoupon._id, req.user._id);
+                userCouponReserved = false;
+              }
             }
             return res.status(200).json(existing);
           }
@@ -751,38 +918,24 @@ export const createOrder = async (req, res) => {
           notifyEmail({
             to: v.user.email,
             subject: `New order ${order.orderNumber}`,
-            html: orderSummaryHtml(order, `New order for ${v.storeName}`),
+            html: orderSummaryHtml(
+              vendorOrderView(order, vid),
+              `New order for ${v.storeName}`
+            ),
           });
         }
       }
     } catch (createErr) {
-      // Roll back stock (and coupon usage) if order/cart write fails
-      for (const r of reservedLines.reverse()) {
-        try {
-          if (r.variantKey) {
-            await Product.findOneAndUpdate(
-              { _id: r.productId, "variants.key": r.variantKey },
-              {
-                $inc: {
-                  stock: r.quantity,
-                  "variants.$[v].stock": r.quantity,
-                },
-              },
-              { arrayFilters: [{ "v.key": r.variantKey }] }
-            );
-          } else {
-            await Product.findByIdAndUpdate(r.productId, {
-              $inc: { stock: r.quantity },
-            });
-          }
-        } catch (_) {}
-      }
+      if (order?._id) await Order.deleteOne({ _id: order._id });
+      await restoreReservedStock(reservedLines);
       if (appliedCoupon) {
-        try {
-          await Coupon.findByIdAndUpdate(appliedCoupon._id, {
-            $inc: { usedCount: -1 },
-          });
-        } catch (_) {}
+        await Coupon.findOneAndUpdate(
+          { _id: appliedCoupon._id, usedCount: { $gt: 0 } },
+          { $inc: { usedCount: -1 } }
+        );
+        if (userCouponReserved) {
+          await releaseCouponUse(appliedCoupon._id, req.user._id);
+        }
       }
       throw createErr;
     }
@@ -841,40 +994,45 @@ export const getMyOrders = async (req, res) => {
 
 export const getOrderById = async (req, res) => {
   try {
-    const order = await populateOrder(Order.findById(req.params.id));
+    const storedOrder = await Order.findById(req.params.id);
 
-    if (!order) {
+    if (!storedOrder) {
       return res.status(404).json({
         message: "Order not found",
       });
     }
 
     const isOwner =
-      order.user &&
-      order.user._id.toString() === req.user._id.toString();
+      storedOrder.user &&
+      storedOrder.user.toString() === req.user._id.toString();
 
     const isAdmin = req.user.role === "admin";
 
-    let isVendor = false;
+    let vendor;
 
-    if (req.user.role === "vendor") {
-      const vendor = await Vendor.findOne({ user: req.user._id });
-
-      if (vendor) {
-        isVendor = order.items.some(
-          (item) =>
-            item.vendor?._id?.toString() === vendor._id.toString()
-        );
-      }
+    if (req.user.role === "vendor" && !isOwner && !isAdmin) {
+      vendor = await Vendor.findOne({
+        user: req.user._id,
+        status: "approved",
+      });
     }
 
-    if (!isOwner && !isAdmin && !isVendor) {
+    const vendorOwnsOrder = vendor && storedOrder.items.some(
+      (item) => String(item.vendor) === String(vendor._id)
+    );
+
+    if (!isOwner && !isAdmin && !vendorOwnsOrder) {
       return res.status(403).json({
         message: "Access denied",
       });
     }
 
-    return res.json(order);
+    const order = await populateOrder(Order.findById(req.params.id));
+    return res.json(
+      vendorOwnsOrder && !isOwner && !isAdmin
+        ? vendorOrderView(order, vendor._id)
+        : order
+    );
   } catch (error) {
     console.error("Get order error:", error);
 
@@ -904,7 +1062,7 @@ export const getVendorOrders = async (req, res) => {
     const orders = await Order.find({
       "items.vendor": vendor._id,
     })
-      .populate("user", "name email")
+      .populate("user", "name")
       .populate("items.product", "title images price")
       .sort({ createdAt: -1 });
 
@@ -936,7 +1094,7 @@ export const getVendorOrders = async (req, res) => {
         subtotal: roundMoney(subtotal),
         deliveryFee: deliveryInfo?.fee || 0,
         deliveryDistanceKm: deliveryInfo?.distanceKm || 0,
-        status: order.status,
+        status: aggregateOrderStatus(items.map((item) => item.status)),
         cancellationReason: order.cancellationReason || "",
         shippingAddress: order.shippingAddress,
         createdAt: order.createdAt,
@@ -1038,6 +1196,9 @@ export const updateOrderStatus = async (req, res) => {
       if (status === "shipped" && String(trackingNumber).trim()) {
         item.trackingNumber = String(trackingNumber).trim();
       }
+      if (status === "delivered") {
+        item.deliveredAt = new Date();
+      }
     }
 
     // Restore stock for newly cancelled vendor lines
@@ -1082,6 +1243,11 @@ export const updateOrderStatus = async (req, res) => {
       order.cancellationReason = reasons.join("; ");
     } else {
       order.cancellationReason = "";
+    }
+    if (status === "cancelled" && order.paymentStatus === "paid") {
+      order.paymentStatus = "refund_pending";
+    } else if (status === "cancelled") {
+      recalculateUnpaidOrder(order);
     }
 
     await order.save();
@@ -1151,6 +1317,11 @@ export const cancelOrder = async (req, res) => {
       item.status = "cancelled";
       item.cancellationReason = String(reason).trim();
     }
+    if (order.paymentStatus === "paid") {
+      order.paymentStatus = "refund_pending";
+    } else {
+      recalculateUnpaidOrder(order);
+    }
 
     // Restore inventory
     await restoreStockForItems(order.items);
@@ -1171,6 +1342,49 @@ export const cancelOrder = async (req, res) => {
     console.error("Cancel order error:", error);
     return res.status(500).json({
       message: error.message || "Failed to cancel order",
+    });
+  }
+};
+
+export const markCodCollected = async (req, res) => {
+  try {
+    const reference = String(req.body.reference || "").trim();
+    if (!reference) {
+      return res.status(400).json({
+        message: "Collection receipt or reconciliation reference is required",
+      });
+    }
+
+    const order = await Order.findById(req.params.id);
+    if (!order) return res.status(404).json({ message: "Order not found" });
+    if (order.paymentMethod !== "cod" || order.paymentStatus !== "pending") {
+      return res.status(400).json({ message: "Order is not awaiting COD collection" });
+    }
+
+    const fulfilledItems = order.items.filter((item) => item.status !== "cancelled");
+    if (
+      fulfilledItems.length === 0 ||
+      fulfilledItems.some((item) => item.status !== "delivered")
+    ) {
+      return res.status(400).json({
+        message: "COD can only be collected after every active item is delivered",
+      });
+    }
+
+    order.paymentStatus = "paid";
+    order.paymentTransactionId = reference;
+    order.paymentProviderData = {
+      ...(order.paymentProviderData || {}),
+      collectionReference: reference,
+      collectedBy: String(req.user._id),
+      collectedAt: new Date().toISOString(),
+    };
+    await order.save();
+    return res.json(order);
+  } catch (error) {
+    console.error("Mark COD collection error:", error);
+    return res.status(500).json({
+      message: error.message || "Failed to record COD collection",
     });
   }
 };

@@ -172,6 +172,7 @@ const seedCatalog = async () => {
         vendor: vendor._id,
         images: [image],
         isPublished: true,
+        moderationStatus: "approved",
         discountPercentage: 0,
         hasVariants: false,
         variants: [],

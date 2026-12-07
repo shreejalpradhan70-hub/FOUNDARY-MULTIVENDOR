@@ -3,6 +3,7 @@ import Vendor from "../models/Vendor.js";
 import Cart from "../models/Cart.js";
 import Chat from "../models/Chat.js";
 import Coupon from "../models/Coupon.js";
+import CouponRedemption from "../models/CouponRedemption.js";
 import Product from "../models/Product.js";
 import Review from "../models/Review.js";
 import Wishlist from "../models/Wishlist.js";
@@ -24,7 +25,7 @@ export const getAllUsers = async (req, res) => {
     }
 
     const users = await User.find(filter)
-      .select("-password -refreshToken")
+      .select("-password -refreshToken -resetPasswordToken -resetPasswordExpires")
       .sort({ createdAt: -1 });
 
     res.json(users);
@@ -37,7 +38,7 @@ export const getAllUsers = async (req, res) => {
 export const getUserById = async (req, res) => {
   try {
     const user = await User.findById(req.params.id).select(
-      "-password -refreshToken"
+      "-password -refreshToken -resetPasswordToken -resetPasswordExpires"
     );
 
     if (!user) {
@@ -178,6 +179,7 @@ export const deleteUser = async (req, res) => {
         ],
       }),
       Review.deleteMany({ user: user._id }),
+      CouponRedemption.deleteMany({ user: user._id }),
     ]);
 
     user.name = "Deleted User";

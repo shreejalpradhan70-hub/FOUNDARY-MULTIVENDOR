@@ -38,9 +38,6 @@ L.Icon.Default.mergeOptions({
 });
 
 const DEFAULT_POSITION = { lat: 27.7172, lng: 85.324 };
-const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
-const NOMINATIM_REVERSE_URL = "https://nominatim.openstreetmap.org/reverse";
-
 function MapController({ location }) {
   const map = useMap();
   useEffect(() => {
@@ -214,21 +211,12 @@ export default function VendorProfile() {
 
       const params = new URLSearchParams({
         q: query,
-        format: "json",
-        addressdetails: "1",
         limit: "5",
-        countrycodes: "np",
       });
 
-      const response = await fetch(`${NOMINATIM_URL}?${params}`, {
-        headers: {
-          Accept: "application/json",
-          "User-Agent": "MarketplaceApp/1.0",
-        },
+      const results = await api(`/geocoding/search?${params}`, {
+        accessToken,
       });
-
-      if (!response.ok) throw new Error("Location search failed.");
-      const results = await response.json();
 
       if (!Array.isArray(results) || results.length === 0) {
         setSearchResults([]);
@@ -287,21 +275,13 @@ export default function VendorProfile() {
           const params = new URLSearchParams({
             lat: String(lat),
             lon: String(lng),
-            format: "json",
-            addressdetails: "1",
           });
 
-          const response = await fetch(`${NOMINATIM_REVERSE_URL}?${params}`, {
-            headers: {
-              Accept: "application/json",
-              "User-Agent": "MarketplaceApp/1.0",
-            },
+          const result = await api(`/geocoding/reverse?${params}`, {
+            accessToken,
           });
 
-          if (response.ok) {
-            const result = await response.json();
-            selectSearchResult(result);
-          }
+          selectSearchResult(result);
         } catch (err) {
           console.error(err);
         } finally {

@@ -26,7 +26,7 @@ export default function Contact() {
     setLoading(true);
     setError(null);
     try {
-      await api.post("/contact", form);
+      await api("/contact", { method: "POST", body: form });
       setSent(true);
     } catch (err) {
       setError(err.message || "Failed to send message. Please try again.");
@@ -111,7 +111,8 @@ export default function Contact() {
 
       <div className="mt-8 text-sm text-muted-foreground space-y-1">
         <p>
-          <strong className="text-foreground">Email:</strong> support@foundry.com
+          Messages are delivered to the marketplace support address configured by
+          the administrator.
         </p>
         <p>
           <strong className="text-foreground">Hours:</strong> Sunday – Friday,

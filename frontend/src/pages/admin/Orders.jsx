@@ -8,6 +8,8 @@ export default function AdminOrders() {
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [paymentReferences, setPaymentReferences] = useState({});
+  const [updatingPaymentId, setUpdatingPaymentId] = useState(null);
 
   useEffect(() => {
     if (!accessToken) return;
@@ -30,6 +32,30 @@ export default function AdminOrders() {
       cancelled = true;
     };
   }, [accessToken]);
+
+  const markCodCollected = async (orderId) => {
+    const reference = String(paymentReferences[orderId] || "").trim();
+    if (!reference) {
+      setError("Enter the COD collection receipt or reconciliation reference.");
+      return;
+    }
+
+    setUpdatingPaymentId(orderId);
+    setError("");
+    try {
+      await api(`/orders/${orderId}/cod-collected`, {
+        method: "PUT",
+        accessToken,
+        body: JSON.stringify({ reference }),
+      });
+      const refreshed = await api("/orders/admin/all", { accessToken });
+      setOrders(refreshed);
+    } catch (err) {
+      setError(err.message || "Failed to record COD collection");
+    } finally {
+      setUpdatingPaymentId(null);
+    }
+  };
 
   if (loading) {
     return <p className="text-muted-foreground">Loading orders...</p>;
@@ -125,6 +151,33 @@ export default function AdminOrders() {
                   {order.shippingAddress.address}, {order.shippingAddress.city}
                 </div>
               )}
+              {order.paymentMethod === "cod" &&
+                order.paymentStatus === "pending" &&
+                order.status === "delivered" && (
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    <input
+                      aria-label="COD collection reference"
+                      className="rounded-md border px-3 py-2 text-sm"
+                      placeholder="Collection receipt/reference"
+                      value={paymentReferences[order._id] || ""}
+                      onChange={(event) =>
+                        setPaymentReferences((current) => ({
+                          ...current,
+                          [order._id]: event.target.value,
+                        }))
+                      }
+                    />
+                    <button
+                      className="rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground disabled:opacity-50"
+                      disabled={updatingPaymentId === order._id}
+                      onClick={() => markCodCollected(order._id)}
+                    >
+                      {updatingPaymentId === order._id
+                        ? "Recording..."
+                        : "Mark COD collected"}
+                    </button>
+                  </div>
+                )}
             </div>
           ))}
         </div>

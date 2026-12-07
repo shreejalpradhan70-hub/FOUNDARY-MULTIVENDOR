@@ -80,6 +80,8 @@ export default function OrderDetail() {
   const [order, setOrder] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [returnRequested, setReturnRequested] = useState({});
+  const [returnError, setReturnError] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -123,6 +125,23 @@ export default function OrderDetail() {
       window.location.reload();
     } catch (err) {
       alert(err?.message || "Failed to cancel order");
+    }
+  };
+
+  const handleReturnRequest = async (item) => {
+    const reason = window.prompt("Why are you requesting a return?");
+    if (!reason?.trim()) return;
+
+    setReturnError("");
+    try {
+      await api("/returns", {
+        method: "POST",
+        accessToken,
+        body: { orderId: order._id, orderItemId: item._id, reason: reason.trim() },
+      });
+      setReturnRequested((current) => ({ ...current, [item._id]: true }));
+    } catch (err) {
+      setReturnError(err.message || "Failed to request return");
     }
   };
 
@@ -262,6 +281,11 @@ export default function OrderDetail() {
           </p>
         </div>
 
+        {returnError && (
+          <p className="border-b px-5 py-3 text-sm text-destructive sm:px-6">
+            {returnError}
+          </p>
+        )}
         <div className="divide-y">
           {order.items?.map((item, index) => {
             const itemStatus = item.status || order.status;
@@ -348,6 +372,21 @@ export default function OrderDetail() {
                         <p className="mt-1">{item.cancellationReason}</p>
                       </div>
                     )}
+                    {itemStatus === "delivered" &&
+                      item.deliveredAt &&
+                      Date.now() - new Date(item.deliveredAt).getTime() <=
+                        7 * 24 * 60 * 60 * 1000 && (
+                        <Button
+                          className="mt-4"
+                          variant="outline"
+                          disabled={returnRequested[item._id]}
+                          onClick={() => handleReturnRequest(item)}
+                        >
+                          {returnRequested[item._id]
+                            ? "Return requested"
+                            : "Request return"}
+                        </Button>
+                      )}
                   </div>
                 </div>
               </div>

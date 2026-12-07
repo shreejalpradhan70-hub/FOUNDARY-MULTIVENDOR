@@ -31,6 +31,7 @@ const clearCookieOptions = {
   httpOnly: true,
   secure: isCrossSite,
   sameSite: isCrossSite ? "none" : "lax",
+  partitioned: isCrossSite,
   path: "/",
 };
 const cookieOptions = { ...clearCookieOptions, maxAge: 7 * 24 * 60 * 60 * 1000 };
@@ -295,7 +296,7 @@ export const deleteMe = async (req, res) => {
 
 // ---------- Forgot password: email a one-time reset code ----------
 const RESET_REPLY = {
-  message: "If that email is registered, a reset code will be sent.",
+  message: "If that email is registered, a password reset link will be sent.",
 };
 const RESET_CODE_TTL_MS = 10 * 60 * 1000;
 
@@ -303,23 +304,31 @@ export const forgotPassword = async (req, res) => {
   try {
     const { email } = req.body;
     if (typeof email !== "string") return res.status(400).json({ message: "Invalid email" });
+    if (
+      process.env.NODE_ENV === "production" &&
+      (!clientUrl || !process.env.EMAIL_USER || !process.env.EMAIL_PASS)
+    ) {
+      return res.status(503).json({
+        message: "Password reset email is temporarily unavailable",
+      });
+    }
 
     const user = await User.findOne({ email: email.trim().toLowerCase() });
     if (!user) return res.json(RESET_REPLY); // identical reply: don't reveal which emails exist
 
-    const resetCode = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
-    user.resetPasswordToken = sha256(resetCode);
+    const resetToken = crypto.randomBytes(32).toString("base64url");
+    user.resetPasswordToken = sha256(resetToken);
     user.resetPasswordExpires = Date.now() + RESET_CODE_TTL_MS;
     await user.save();
 
+    const resetUrl = `${clientUrl || "http://localhost:5173"}/reset-password/${resetToken}`;
     await notifyEmail({
       to: user.email,
-      subject: "Your password reset code",
+      subject: "Reset your password",
       html: `
         <p>Hi ${esc(user.name)},</p>
-        <p>Your password reset code is:</p>
-        <p style="font-size:28px;font-weight:bold;letter-spacing:8px">${resetCode}</p>
-        <p>This code expires in 10 minutes and can only be used once.</p>
+        <p>Use this one-time link to reset your password. It expires in 10 minutes:</p>
+        <p><a href="${esc(resetUrl)}">Reset password</a></p>
         <p>If you didn't request this, you can ignore this email.</p>`,
     });
 
@@ -355,7 +364,7 @@ export const resetPassword = async (req, res) => {
       ...(legacyToken ? {} : { email: normalizedEmail }),
       resetPasswordToken: sha256(legacyToken || otp),
       resetPasswordExpires: { $gt: Date.now() },
-    });
+    }).select("+resetPasswordToken +resetPasswordExpires");
     if (!user) {
       return res.status(400).json({
         message: "Reset code is invalid or has expired",

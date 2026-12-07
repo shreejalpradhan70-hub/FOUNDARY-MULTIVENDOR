@@ -1,6 +1,8 @@
 import Coupon from "../models/Coupon.js";
 import Cart from "../models/Cart.js";
 import Product from "../models/Product.js";
+import CouponRedemption from "../models/CouponRedemption.js";
+import { computeCouponDiscount } from "../utils/couponPricing.js";
 
 export const listCoupons = async (req, res) => {
   try {
@@ -109,39 +111,53 @@ export const validateCoupon = async (req, res) => {
       return res.status(400).json({ message: "Invalid or expired coupon" });
     }
 
-    const cart = await Cart.findOne({ user: req.user._id }).populate(
-      "items.product"
-    );
+    const cart = await Cart.findOne({ user: req.user._id }).populate({
+      path: "items.product",
+      select: "price discountPercentage hasVariants variants vendor",
+    });
     let subtotal = 0;
+    let eligibleSubtotal = 0;
     if (cart?.items?.length) {
       for (const item of cart.items) {
         const p = item.product;
         if (!p) continue;
         let price = Number(p.price) || 0;
+        if (p.hasVariants) {
+          const variant = p.variants?.find(
+            (entry) => entry.key === String(item.variantKey || "")
+          );
+          if (!variant) continue;
+          price = Number(variant.price);
+        }
         const d = Number(p.discountPercentage) || 0;
-        if (d > 0) price = price - (price * d) / 100;
-        subtotal += price * (item.quantity || 0);
+        if (d > 0) price = Math.round((price - (price * d) / 100) * 100) / 100;
+        const lineSubtotal = Math.round(price * (item.quantity || 0) * 100) / 100;
+        subtotal += lineSubtotal;
+        if (!coupon.vendor || String(p.vendor) === String(coupon.vendor)) {
+          eligibleSubtotal += lineSubtotal;
+        }
       }
     }
     subtotal = Math.round(subtotal * 100) / 100;
+    eligibleSubtotal = Math.round(eligibleSubtotal * 100) / 100;
 
-    if (subtotal < (coupon.minOrderAmount || 0)) {
+    if (eligibleSubtotal < (coupon.minOrderAmount || 0)) {
       return res.status(400).json({
         message: `Minimum order RS ${coupon.minOrderAmount} required`,
         minOrderAmount: coupon.minOrderAmount,
       });
     }
 
-    let discount = 0;
-    if (coupon.discountType === "fixed") {
-      discount = coupon.discountValue;
-    } else {
-      discount = (subtotal * coupon.discountValue) / 100;
-      if (coupon.maxDiscount != null) {
-        discount = Math.min(discount, coupon.maxDiscount);
-      }
+    const redemption = await CouponRedemption.findOne({
+      coupon: coupon._id,
+      user: req.user._id,
+    }).select("uses");
+    if (redemption && redemption.uses >= coupon.perUserLimit) {
+      return res.status(400).json({
+        message: "You have reached this coupon's per-user usage limit",
+      });
     }
-    discount = Math.round(Math.min(discount, subtotal) * 100) / 100;
+    const discount = computeCouponDiscount(coupon, eligibleSubtotal);
 
     res.json({
       valid: true,
@@ -150,6 +166,7 @@ export const validateCoupon = async (req, res) => {
       discountValue: coupon.discountValue,
       discountAmount: discount,
       subtotal,
+      eligibleSubtotal,
     });
   } catch (error) {
     res.status(500).json({ message: error.message });

@@ -41,6 +41,11 @@ In production, use long random JWT secrets, an HTTPS frontend URL, a reachable M
 
 Never commit real credentials. Rotate any secret that has been exposed.
 
+For Docker Compose, provide `CLIENT_URL`, `JWT_SECRET`, and
+`JWT_REFRESH_SECRET` through the shell or a local, untracked `.env` file.
+Compose deliberately refuses to start without these values. Use separate,
+random secrets for each environment.
+
 ## Deploy to Render and Vercel
 
 The API is configured as a Render Blueprint in `render.yaml`; the Vite SPA is
@@ -79,6 +84,11 @@ Optional production integrations need additional configuration:
   Vercel before enabling live checkout. Keep payment secrets off the frontend.
 - Add `RATE_LIMIT_REDIS_URL` on Render if running multiple API instances so
   rate limits are shared between instances.
+
+Before launch, configure managed-database automated backups and test a restore;
+the application does not create database backups itself. Set the real support
+email in Admin Settings and confirm transactional email delivery. A canonical
+storefront domain is still required before generating a production sitemap.
 
 Do not use the test catalog seeder against the production database. Use a paid,
 non-sleeping Render service and a managed MongoDB plan for a production shop;

@@ -117,6 +117,13 @@ export const registerLimiter = limiter({
   prefix: "register",
 });
 
+export const geocodingLimiter = limiter({
+  windowMs: FIFTEEN_MINUTES,
+  limit: 60,
+  message: "Too many location lookups. Please try again later.",
+  prefix: "geocoding",
+});
+
 export const orderCreationLimiter = limiter({
   windowMs: FIFTEEN_MINUTES,
   limit: 10,

@@ -13,6 +13,7 @@ import {
   forgotPasswordLimiter,
   forgotPasswordIpLimiter,
   registerLimiter,
+  geocodingLimiter,
 } from "./middleware/rateLimiters.js";
 import { connectDB } from "./config/db.js";
 import { validateEnvironment } from "./config/env.js";
@@ -43,6 +44,7 @@ import homepageRoutes from "./routes/homepageRoutes.js";
 import chatRoutes from "./routes/chatRoutes.js";
 import contactRoutes from "./routes/contactRoutes.js";
 import newsletterRoutes from "./routes/newsletterRoutes.js";
+import geocodingRoutes from "./routes/geocodingRoutes.js";
 
 dotenv.config();
 validateEnvironment();
@@ -140,6 +142,7 @@ app.use("/api/auth/login", loginLimiter);
 app.use("/api/auth/register", registerLimiter);
 app.use("/api/auth/forgot-password", forgotPasswordIpLimiter);
 app.use("/api/auth/forgot-password", forgotPasswordLimiter);
+app.use("/api/geocoding", geocodingLimiter);
 
 // ---------- Routes ----------
 const routes = {
@@ -165,6 +168,7 @@ const routes = {
   chats: chatRoutes,
   contact: contactRoutes,
   newsletter: newsletterRoutes,
+  geocoding: geocodingRoutes,
 };
 for (const [path, router] of Object.entries(routes)) app.use(`/api/${path}`, router);
 

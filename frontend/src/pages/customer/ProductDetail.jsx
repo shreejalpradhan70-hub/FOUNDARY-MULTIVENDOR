@@ -428,9 +428,50 @@ export default function ProductDetails() {
     .filter(Boolean);
 
   const currentImage = images[activeImage] || images[0] || null;
+  const hasFinalPrice =
+    product.finalPrice != null &&
+    Number.isFinite(Number(product.finalPrice));
+  const structuredPrice = hasFinalPrice
+    ? Number(product.finalPrice)
+    : Number(
+        (
+          Number(product.price || 0) *
+          (1 - Number(product.discountPercentage || 0) / 100)
+        ).toFixed(2)
+      );
+  const structuredProduct = {
+    "@context": "https://schema.org",
+    "@type": "Product",
+    name: product.title,
+    description: product.description || "",
+    image: images,
+    brand: product.brand
+      ? { "@type": "Brand", name: product.brand }
+      : undefined,
+    offers: {
+      "@type": "Offer",
+      priceCurrency: "NPR",
+      price: structuredPrice.toFixed(2),
+      availability:
+        Number(product.stock) > 0
+          ? "https://schema.org/InStock"
+          : "https://schema.org/OutOfStock",
+      url: window.location.href,
+      seller: product.vendor?.storeName
+        ? {
+            "@type": "Organization",
+            name: product.vendor.storeName,
+            url: `${window.location.origin}/store/${product.vendor.storeSlug}`,
+          }
+        : undefined,
+    },
+  };
 
   return (
     <main className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+      <script type="application/ld+json">
+        {JSON.stringify(structuredProduct).replace(/</g, "\\u003c")}
+      </script>
       <div className="grid gap-10 md:grid-cols-2">
 
         {/* Product Images */}

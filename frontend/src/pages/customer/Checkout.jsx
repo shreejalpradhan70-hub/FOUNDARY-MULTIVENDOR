@@ -43,7 +43,6 @@ import { cloudinaryImage } from "@/lib/cloudinary";
 import { formatNominatimAddress } from "@/lib/location";
 import { useAuth } from "@/context/AuthContext";
 import { useCart } from "@/context/CartContext";
-import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { Button } from "@/components/ui/button";
 
 /* ============================================================
@@ -68,9 +67,6 @@ const DEFAULT_MAP_POSITION = {
 };
 
 const DEFAULT_ZOOM = 13;
-
-const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
-const NOMINATIM_REVERSE_URL = "https://nominatim.openstreetmap.org/reverse";
 
 /* ============================================================
    MAP CONTROLLER
@@ -281,8 +277,6 @@ export default function Checkout() {
 
   const [location, setLocation] = useState(null);
   const [locating, setLocating] = useState(false);
-  // "map" | "form" | "search" — avoids address↔map feedback loops
-  const locationSourceRef = useRef("search");
   const [reverseGeocoding, setReverseGeocoding] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -290,23 +284,6 @@ export default function Checkout() {
   const [searchingLocation, setSearchingLocation] = useState(false);
   const [showSearchResults, setShowSearchResults] = useState(false);
   const [searchError, setSearchError] = useState("");
-  const debouncedSearchQuery = useDebouncedValue(searchQuery, 250);
-
-  // City field autocomplete — only cities/towns/villages
-  const [citySuggestions, setCitySuggestions] = useState([]);
-  const [showCitySuggestions, setShowCitySuggestions] = useState(false);
-  const [searchingCity, setSearchingCity] = useState(false);
-  const debouncedCity = useDebouncedValue(form.city, 400);
-
-  // Address field autocomplete — places within the selected city
-  const [addressSuggestions, setAddressSuggestions] = useState([]);
-  const [showAddressSuggestions, setShowAddressSuggestions] = useState(false);
-  const [searchingAddress, setSearchingAddress] = useState(false);
-  const debouncedAddress = useDebouncedValue(form.address, 400);
-
-  // Remember city center coords so address search can bias toward the city
-  const [cityCenter, setCityCenter] = useState(null);
-
   const [paymentMethod, setPaymentMethod] = useState("cod");
   const [couponCode, setCouponCode] = useState("");
   const [couponPreview, setCouponPreview] = useState(null);
@@ -315,6 +292,7 @@ export default function Checkout() {
   const [calculatingDelivery, setCalculatingDelivery] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const submitLockRef = useRef(false);
+  const deliveryQuoteRequestRef = useRef(0);
   // One key per checkout page load — retries / double-clicks reuse the same order.
   const idempotencyKeyRef = useRef(
     typeof crypto !== "undefined" && crypto.randomUUID
@@ -373,15 +351,18 @@ export default function Checkout() {
 
   const handleChange = (e) => {
     const { name, value } = e.target;
-    // User is typing address fields → allow address→map geocode
-    if (name === "city" || name === "address" || name === "postalCode") {
-      locationSourceRef.current = "form";
-    }
+    deliveryQuoteRequestRef.current += 1;
     setForm((prev) => ({ ...prev, [name]: value }));
+    setDeliveryQuote(null);
+    setCalculatingDelivery(false);
     if (error) setError("");
-    if (name === "city") {
-      setCityCenter(null);
-    }
+  };
+
+  const updateDeliveryLocation = (nextLocation) => {
+    deliveryQuoteRequestRef.current += 1;
+    setLocation(nextLocation);
+    setDeliveryQuote(null);
+    setCalculatingDelivery(false);
   };
 
   const subtotal = useMemo(() => {
@@ -403,7 +384,7 @@ export default function Checkout() {
   const grandTotal = subtotal + deliveryFee;
 
   /* ============================================================
-     SEARCH LOCATION (live / as-you-type)
+     SEARCH LOCATION (explicit user request)
   ============================================================ */
   const searchLocation = async (overrideQuery) => {
     const query = (overrideQuery ?? searchQuery).trim();
@@ -429,23 +410,12 @@ export default function Checkout() {
 
       const params = new URLSearchParams({
         q: query,
-        format: "json",
-        addressdetails: "1",
         limit: "6",
-        countrycodes: "np",
       });
 
-      const response = await fetch(`${NOMINATIM_URL}?${params.toString()}`, {
-        method: "GET",
-        headers: {
-          Accept: "application/json",
-          "User-Agent": "MarketplaceApp/1.0",
-        },
+      const results = await api(`/geocoding/search?${params.toString()}`, {
+        accessToken,
       });
-
-      if (!response.ok) throw new Error("Location search failed.");
-
-      const results = await response.json();
 
       if (!Array.isArray(results) || results.length === 0) {
         setSearchResults([]);
@@ -464,20 +434,6 @@ export default function Checkout() {
       setSearchingLocation(false);
     }
   };
-
-  // Live search as the user types (debounced)
-  useEffect(() => {
-    const term = debouncedSearchQuery.trim();
-    if (term.length < 2) {
-      setSearchResults([]);
-      setSearchError("");
-      if (!term) setShowSearchResults(false);
-      setSearchingLocation(false);
-      return;
-    }
-    searchLocation(term);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debouncedSearchQuery]);
 
   const handleSearchKeyDown = (e) => {
     if (e.key === "Enter") {
@@ -517,8 +473,7 @@ export default function Checkout() {
 
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
 
-    locationSourceRef.current = "search";
-    setLocation({ lat, lng });
+    updateDeliveryLocation({ lat, lng });
     applyNominatimToForm(result, { updateSearchQuery: true });
 
     setSearchResults([]);
@@ -533,7 +488,6 @@ export default function Checkout() {
   const handleMapPick = async ({ lat, lng }) => {
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
 
-    locationSourceRef.current = "map";
     setReverseGeocoding(true);
     setError("");
 
@@ -541,26 +495,11 @@ export default function Checkout() {
       const params = new URLSearchParams({
         lat: String(lat),
         lon: String(lng),
-        format: "json",
-        addressdetails: "1",
       });
 
-      const response = await fetch(
-        `${NOMINATIM_REVERSE_URL}?${params.toString()}`,
-        {
-          method: "GET",
-          headers: {
-            Accept: "application/json",
-            "User-Agent": "MarketplaceApp/1.0",
-          },
-        }
-      );
-
-      if (!response.ok) {
-        throw new Error("Unable to resolve address for this map pin.");
-      }
-
-      const result = await response.json();
+      const result = await api(`/geocoding/reverse?${params.toString()}`, {
+        accessToken,
+      });
       applyNominatimToForm(result, { updateSearchQuery: true });
       setSearchResults([]);
       setShowSearchResults(false);
@@ -578,359 +517,6 @@ export default function Checkout() {
     setSearchError("");
     setShowSearchResults(false);
   };
-
-  /* ============================================================
-     CITY AUTOCOMPLETE
-     Only suggests cities / towns / municipalities / villages.
-  ============================================================ */
-  useEffect(() => {
-    const query = debouncedCity.trim();
-
-    if (query.length < 2) {
-      setCitySuggestions([]);
-      return;
-    }
-
-    let cancelled = false;
-
-    const fetchCitySuggestions = async () => {
-      try {
-        setSearchingCity(true);
-
-        const params = new URLSearchParams({
-          q: query,
-          format: "json",
-          addressdetails: "1",
-          limit: "10",
-          countrycodes: "np",
-          featuretype: "city",
-        });
-
-        const response = await fetch(`${NOMINATIM_URL}?${params.toString()}`, {
-          method: "GET",
-          headers: {
-            Accept: "application/json",
-            "User-Agent": "MarketplaceApp/1.0",
-          },
-        });
-
-        if (!response.ok) throw new Error("Unable to fetch cities.");
-
-        const results = await response.json();
-        if (cancelled) return;
-
-        const CITY_TYPES = new Set([
-          "city",
-          "town",
-          "municipality",
-          "village",
-          "hamlet",
-          "suburb",
-          "county",
-          "state_district",
-          "administrative",
-        ]);
-        const CITY_CLASSES = new Set(["place", "boundary"]);
-
-        const filtered = (Array.isArray(results) ? results : []).filter((r) => {
-          const type = (r.type || "").toLowerCase();
-          const cls = (r.class || "").toLowerCase();
-          if (CITY_CLASSES.has(cls) && CITY_TYPES.has(type)) return true;
-          const addr = r.address || {};
-          const cityName =
-            addr.city || addr.town || addr.municipality || addr.village || "";
-          return Boolean(cityName);
-        });
-
-        const seen = new Set();
-        const unique = [];
-        for (const r of filtered) {
-          const addr = r.address || {};
-          const name = (
-            addr.city ||
-            addr.town ||
-            addr.municipality ||
-            addr.village ||
-            r.name ||
-            r.display_name?.split(",")[0] ||
-            ""
-          ).trim();
-          const key = name.toLowerCase();
-          if (!name || seen.has(key)) continue;
-          seen.add(key);
-          unique.push({ ...r, _cityName: name });
-          if (unique.length >= 6) break;
-        }
-
-        setCitySuggestions(unique);
-      } catch (err) {
-        console.error("City suggestion error:", err);
-        if (!cancelled) setCitySuggestions([]);
-      } finally {
-        if (!cancelled) setSearchingCity(false);
-      }
-    };
-
-    fetchCitySuggestions();
-    return () => {
-      cancelled = true;
-    };
-  }, [debouncedCity]);
-
-  const selectCitySuggestion = (result) => {
-    const lat = Number(result.lat);
-    const lng = Number(result.lon);
-    const cityName =
-      result._cityName ||
-      result.address?.city ||
-      result.address?.town ||
-      result.address?.municipality ||
-      result.address?.village ||
-      result.name ||
-      result.display_name?.split(",")[0] ||
-      "";
-
-    setForm((prev) => ({
-      ...prev,
-      city: cityName,
-      country: "Nepal",
-    }));
-
-    if (Number.isFinite(lat) && Number.isFinite(lng)) {
-      locationSourceRef.current = "search";
-      setCityCenter({ lat, lng });
-      setLocation({ lat, lng });
-    }
-
-    setShowCitySuggestions(false);
-    setCitySuggestions([]);
-    setError("");
-  };
-
-  /* ============================================================
-     ADDRESS AUTOCOMPLETE
-     Suggests places / streets only within the selected city.
-  ============================================================ */
-  useEffect(() => {
-    const addressQuery = debouncedAddress.trim();
-    const city = form.city.trim();
-
-    if (addressQuery.length < 3 || !city) {
-      setAddressSuggestions([]);
-      return;
-    }
-
-    let cancelled = false;
-
-    const fetchAddressSuggestions = async () => {
-      try {
-        setSearchingAddress(true);
-
-        const q = `${addressQuery}, ${city}, Nepal`;
-        const params = new URLSearchParams({
-          q,
-          format: "json",
-          addressdetails: "1",
-          limit: "8",
-          countrycodes: "np",
-        });
-
-        if (cityCenter) {
-          const delta = 0.25;
-          const viewbox = [
-            cityCenter.lng - delta,
-            cityCenter.lat + delta,
-            cityCenter.lng + delta,
-            cityCenter.lat - delta,
-          ].join(",");
-          params.set("viewbox", viewbox);
-          params.set("bounded", "1");
-        }
-
-        const response = await fetch(`${NOMINATIM_URL}?${params.toString()}`, {
-          method: "GET",
-          headers: {
-            Accept: "application/json",
-            "User-Agent": "MarketplaceApp/1.0",
-          },
-        });
-
-        if (!response.ok) throw new Error("Unable to fetch addresses.");
-
-        const results = await response.json();
-        if (cancelled) return;
-
-        const PLACE_TYPES = new Set([
-          "house",
-          "residential",
-          "road",
-          "street",
-          "pedestrian",
-          "path",
-          "footway",
-          "neighbourhood",
-          "suburb",
-          "quarter",
-          "building",
-          "apartments",
-          "commercial",
-          "retail",
-          "hotel",
-          "restaurant",
-          "cafe",
-          "shop",
-          "mall",
-          "hospital",
-          "school",
-          "college",
-          "university",
-          "place_of_worship",
-          "attraction",
-          "museum",
-          "park",
-          "amenity",
-        ]);
-
-        const filtered = (Array.isArray(results) ? results : []).filter((r) => {
-          const type = (r.type || "").toLowerCase();
-          const cls = (r.class || "").toLowerCase();
-          if (["highway", "building", "amenity", "shop", "tourism", "leisure"].includes(cls))
-            return true;
-          if (PLACE_TYPES.has(type)) return true;
-          const dn = (r.display_name || "").toLowerCase();
-          return dn.includes(city.toLowerCase());
-        });
-
-        setAddressSuggestions(filtered.slice(0, 6));
-      } catch (err) {
-        console.error("Address suggestion error:", err);
-        if (!cancelled) setAddressSuggestions([]);
-      } finally {
-        if (!cancelled) setSearchingAddress(false);
-      }
-    };
-
-    fetchAddressSuggestions();
-    return () => {
-      cancelled = true;
-    };
-  }, [debouncedAddress, form.city, cityCenter]);
-
-  const selectAddressSuggestion = (result) => {
-    const lat = Number(result.lat);
-    const lng = Number(result.lon);
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
-
-    const address = result.address || {};
-    const displayName = result.display_name || "";
-
-    const road = address.road || address.pedestrian || address.footway || "";
-    const houseNumber = address.house_number || "";
-    const neighbourhood =
-      address.neighbourhood || address.suburb || address.quarter || "";
-
-    let generatedAddress = "";
-    if (houseNumber || road) {
-      generatedAddress = [houseNumber, road].filter(Boolean).join(" ");
-    }
-    if (neighbourhood) {
-      generatedAddress = [generatedAddress, neighbourhood]
-        .filter(Boolean)
-        .join(", ");
-    }
-    if (!generatedAddress) {
-      generatedAddress =
-        result.name || displayName.split(",").slice(0, 2).join(",").trim();
-    }
-
-    const cityFromResult =
-      address.city ||
-      address.town ||
-      address.municipality ||
-      address.village ||
-      form.city;
-
-    locationSourceRef.current = "search";
-    setForm((prev) => ({
-      ...prev,
-      address: generatedAddress || prev.address,
-      city: cityFromResult || prev.city,
-      postalCode: address.postcode || prev.postalCode,
-      country: "Nepal",
-    }));
-
-    setLocation({ lat, lng });
-    setShowAddressSuggestions(false);
-    setAddressSuggestions([]);
-    setError("");
-  };
-
-  /* ============================================================
-     ADDRESS → MAP: auto-geocode when user types city + address
-     (skipped when the last pin change came from the map itself)
-  ============================================================ */
-  useEffect(() => {
-    const city = debouncedCity.trim();
-    const address = debouncedAddress.trim();
-
-    if (city.length < 2 || address.length < 5) return;
-    // Map just filled these fields — don't bounce the pin again
-    if (locationSourceRef.current === "map") return;
-
-    let cancelled = false;
-
-    const geocodeFullAddress = async () => {
-      try {
-        const q = `${address}, ${city}, Nepal`;
-        const params = new URLSearchParams({
-          q,
-          format: "json",
-          addressdetails: "1",
-          limit: "1",
-          countrycodes: "np",
-        });
-
-        if (cityCenter) {
-          const delta = 0.3;
-          const viewbox = [
-            cityCenter.lng - delta,
-            cityCenter.lat + delta,
-            cityCenter.lng + delta,
-            cityCenter.lat - delta,
-          ].join(",");
-          params.set("viewbox", viewbox);
-          params.set("bounded", "0");
-        }
-
-        const response = await fetch(`${NOMINATIM_URL}?${params.toString()}`, {
-          method: "GET",
-          headers: {
-            Accept: "application/json",
-            "User-Agent": "MarketplaceApp/1.0",
-          },
-        });
-
-        if (!response.ok) return;
-        const results = await response.json();
-        if (cancelled || !Array.isArray(results) || results.length === 0) return;
-
-        const lat = Number(results[0].lat);
-        const lng = Number(results[0].lon);
-        if (Number.isFinite(lat) && Number.isFinite(lng)) {
-          locationSourceRef.current = "form";
-          setLocation({ lat, lng });
-        }
-      } catch (err) {
-        console.error("Auto-geocode error:", err);
-      }
-    };
-
-    const timer = setTimeout(geocodeFullAddress, 600);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [debouncedCity, debouncedAddress, cityCenter]);
 
   /* ============================================================
      USE CURRENT LOCATION (FIXED)
@@ -960,26 +546,11 @@ export default function Checkout() {
           const params = new URLSearchParams({
             lat: String(lat),
             lon: String(lng),
-            format: "json",
-            addressdetails: "1",
           });
 
-          const response = await fetch(
-            `${NOMINATIM_REVERSE_URL}?${params.toString()}`,
-            {
-              method: "GET",
-              headers: {
-                Accept: "application/json",
-                "User-Agent": "MarketplaceApp/1.0",
-              },
-            }
-          );
-
-          if (!response.ok) {
-            throw new Error("Unable to get address for your location.");
-          }
-
-          const result = await response.json();
+          const result = await api(`/geocoding/reverse?${params.toString()}`, {
+            accessToken,
+          });
           selectSearchResult(result);
         } catch (err) {
           console.error("Current location error:", err);
@@ -1021,54 +592,72 @@ export default function Checkout() {
      DELIVERY QUOTE
   ============================================================ */
   useEffect(() => {
-    if (!location || items.length === 0) {
-      setDeliveryQuote(null);
-      setCalculatingDelivery(false);
-      return;
-    }
+    deliveryQuoteRequestRef.current += 1;
+    setDeliveryQuote(null);
+    setCalculatingDelivery(false);
+  }, [
+    location,
+    items,
+    form.fullName,
+    form.phone,
+    form.address,
+    form.city,
+    form.postalCode,
+    form.country,
+  ]);
 
+  const calculateDeliveryQuote = async () => {
     if (!accessToken) {
-      setDeliveryQuote(null);
-      setCalculatingDelivery(false);
+      setError("Please sign in again to calculate delivery.");
+      return;
+    }
+    if (!location) {
+      setError("Please select your delivery location.");
+      return;
+    }
+    if (
+      !form.fullName.trim() ||
+      !form.phone.trim() ||
+      !form.address.trim() ||
+      !form.city.trim() ||
+      !form.country.trim()
+    ) {
+      setError("Complete your shipping address before calculating delivery.");
       return;
     }
 
-    let cancelled = false;
-
-    const fetchDeliveryQuote = async () => {
-      try {
-        setCalculatingDelivery(true);
-        setDeliveryQuote(null);
-
-        const quote = await api("/orders/delivery-quote", {
-          method: "POST",
-          accessToken,
-          body: JSON.stringify({
-            latitude: location.lat,
-            longitude: location.lng,
-          }),
-        });
-
-        if (cancelled) return;
-        if (!quote) throw new Error("The server did not return a delivery quote.");
-
-        setDeliveryQuote(quote);
-        setError("");
-      } catch (err) {
-        console.error("Delivery quote error:", err);
-        if (cancelled) return;
-        setDeliveryQuote(null);
-        setError(err?.message || "Unable to calculate delivery fee.");
-      } finally {
-        if (!cancelled) setCalculatingDelivery(false);
+    const requestId = ++deliveryQuoteRequestRef.current;
+    setCalculatingDelivery(true);
+    setDeliveryQuote(null);
+    setError("");
+    try {
+      const quote = await api("/orders/delivery-quote", {
+        method: "POST",
+        accessToken,
+        body: {
+          shippingAddress: {
+            fullName: form.fullName,
+            phone: form.phone,
+            address: form.address,
+            city: form.city,
+            postalCode: form.postalCode,
+            country: form.country,
+          },
+        },
+      });
+      if (requestId !== deliveryQuoteRequestRef.current) return;
+      if (!quote) throw new Error("The server did not return a delivery quote.");
+      setDeliveryQuote(quote);
+    } catch (err) {
+      console.error("Delivery quote error:", err);
+      if (requestId !== deliveryQuoteRequestRef.current) return;
+      setError(err?.message || "Unable to calculate delivery fee.");
+    } finally {
+      if (requestId === deliveryQuoteRequestRef.current) {
+        setCalculatingDelivery(false);
       }
-    };
-
-    fetchDeliveryQuote();
-    return () => {
-      cancelled = true;
-    };
-  }, [location, accessToken, items.length]);
+    }
+  };
 
   /* ============================================================
      SUBMIT ORDER
@@ -1093,7 +682,7 @@ export default function Checkout() {
     if (calculatingDelivery)
       return setError("Please wait while the delivery fee is calculated.");
     if (!deliveryQuote)
-      return setError("Please wait for the delivery fee to be calculated.");
+      return setError("Calculate the delivery fee before placing your order.");
 
     submitLockRef.current = true;
     try {
@@ -1309,9 +898,8 @@ export default function Checkout() {
                 <div className="mb-6">
                   <h2 className="text-lg font-semibold">Shipping Address</h2>
                   <p className="mt-1 text-sm text-muted-foreground">
-                    Enter your city first (suggestions show cities only), then
-                    type your address — suggestions are limited to that city.
-                    Selecting either will place a pin on the map below.
+                    Enter your city and delivery address. Use the map search or
+                    place a pin to set the delivery location.
                   </p>
                 </div>
 
@@ -1348,7 +936,7 @@ export default function Checkout() {
                     />
                   </div>
 
-                  <div className="relative">
+                  <div>
                     <label htmlFor="city" className="mb-1.5 block text-sm font-medium">
                       City
                     </label>
@@ -1356,84 +944,24 @@ export default function Checkout() {
                       id="city"
                       name="city"
                       type="text"
-                      autoComplete="off"
                       value={form.city}
-                      onChange={(e) => {
-                        handleChange(e);
-                        setShowCitySuggestions(true);
-                      }}
-                      onFocus={() => {
-                        if (citySuggestions.length > 0) setShowCitySuggestions(true);
-                      }}
-                      onBlur={() => {
-                        // Small delay so a click on a suggestion registers first
-                        setTimeout(() => setShowCitySuggestions(false), 150);
-                      }}
+                      onChange={handleChange}
                       placeholder="Kathmandu"
                       disabled={submitting}
                       className="w-full rounded-md border bg-background px-3 py-2.5 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:opacity-60"
                     />
-
-                    {showCitySuggestions && (searchingCity || citySuggestions.length > 0) && (
-                      <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-64 overflow-y-auto rounded-lg border bg-background shadow-xl">
-                        {searchingCity && (
-                          <div className="flex items-center gap-2 px-4 py-3 text-sm text-muted-foreground">
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                            Finding cities...
-                          </div>
-                        )}
-                        {!searchingCity &&
-                          citySuggestions.map((result, index) => (
-                            <button
-                              key={`${result.place_id}-${index}`}
-                              type="button"
-                              onMouseDown={(e) => e.preventDefault()}
-                              onClick={() => selectCitySuggestion(result)}
-                              className="flex w-full items-start gap-3 border-b px-4 py-3 text-left last:border-b-0 hover:bg-muted"
-                            >
-                              <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-                              <div className="min-w-0">
-                                <p className="text-sm font-medium">
-                                  {result._cityName ||
-                                    result.name ||
-                                    result.display_name?.split(",")[0] ||
-                                    "City"}
-                                </p>
-                                <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">
-                                  {result.display_name}
-                                </p>
-                              </div>
-                            </button>
-                          ))}
-                      </div>
-                    )}
                   </div>
 
-                  <div className="relative sm:col-span-2">
+                  <div className="sm:col-span-2">
                     <label htmlFor="address" className="mb-1.5 block text-sm font-medium">
                       Address
-                      {!form.city.trim() && (
-                        <span className="ml-1 text-xs font-normal text-muted-foreground">
-                          (select a city first for better suggestions)
-                        </span>
-                      )}
                     </label>
                     <textarea
                       id="address"
                       name="address"
                       rows={3}
                       value={form.address}
-                      autoComplete="off"
-                      onChange={(e) => {
-                        handleChange(e);
-                        if (form.city.trim()) setShowAddressSuggestions(true);
-                      }}
-                      onFocus={() => {
-                        if (addressSuggestions.length > 0) setShowAddressSuggestions(true);
-                      }}
-                      onBlur={() => {
-                        setTimeout(() => setShowAddressSuggestions(false), 150);
-                      }}
+                      onChange={handleChange}
                       placeholder={
                         form.city.trim()
                           ? `Street, house number, area in ${form.city}...`
@@ -1442,41 +970,6 @@ export default function Checkout() {
                       disabled={submitting}
                       className="w-full resize-none rounded-md border bg-background px-3 py-2.5 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:opacity-60"
                     />
-
-                    {showAddressSuggestions &&
-                      form.city.trim() &&
-                      (searchingAddress || addressSuggestions.length > 0) && (
-                        <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-64 overflow-y-auto rounded-lg border bg-background shadow-xl">
-                          {searchingAddress && (
-                            <div className="flex items-center gap-2 px-4 py-3 text-sm text-muted-foreground">
-                              <Loader2 className="h-4 w-4 animate-spin" />
-                              Finding places in {form.city}...
-                            </div>
-                          )}
-                          {!searchingAddress &&
-                            addressSuggestions.map((result, index) => (
-                              <button
-                                key={`${result.place_id}-${index}`}
-                                type="button"
-                                onMouseDown={(e) => e.preventDefault()}
-                                onClick={() => selectAddressSuggestion(result)}
-                                className="flex w-full items-start gap-3 border-b px-4 py-3 text-left last:border-b-0 hover:bg-muted"
-                              >
-                                <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-                                <div className="min-w-0">
-                                  <p className="text-sm font-medium">
-                                    {result.name ||
-                                      result.display_name?.split(",")[0] ||
-                                      "Place"}
-                                  </p>
-                                  <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">
-                                    {result.display_name}
-                                  </p>
-                                </div>
-                              </button>
-                            ))}
-                        </div>
-                      )}
                   </div>
 
                   <div>
@@ -1535,8 +1028,9 @@ export default function Checkout() {
                         value={searchQuery}
                         onChange={(e) => {
                           setSearchQuery(e.target.value);
+                          setSearchResults([]);
                           setSearchError("");
-                          if (e.target.value.trim()) setShowSearchResults(true);
+                          setShowSearchResults(false);
                         }}
                         onKeyDown={handleSearchKeyDown}
                         onFocus={() => {
@@ -1561,7 +1055,15 @@ export default function Checkout() {
                     </div>
 
                     <div className="flex gap-2">
-                      {/* ========== LIVE LOCATION BUTTON ========== */}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => searchLocation()}
+                        disabled={locating || searchingLocation || submitting}
+                      >
+                        <Search className="mr-2 h-4 w-4" />
+                        Search place
+                      </Button>
                       <Button
                         type="button"
                         variant="outline"
@@ -1584,7 +1086,7 @@ export default function Checkout() {
                     </div>
                   </div>
 
-                  {/* Examples */}
+                  {/* Common location searches */}
                   <div className="mt-2 flex flex-wrap gap-2">
                     {["Boudhanath Stupa", "Thamel", "Patan Durbar Square", "Kathmandu"].map(
                       (example) => (
@@ -1593,7 +1095,7 @@ export default function Checkout() {
                           type="button"
                           onClick={() => {
                             setSearchQuery(example);
-                            setShowSearchResults(true);
+                            searchLocation(example);
                           }}
                           className="rounded-full border bg-background px-3 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
                         >
@@ -1671,7 +1173,7 @@ export default function Checkout() {
                     />
                     <LocationSelector
                       location={location}
-                      setLocation={setLocation}
+                      setLocation={updateDeliveryLocation}
                       onMapPick={handleMapPick}
                       disabled={submitting}
                     />
@@ -1749,7 +1251,9 @@ export default function Checkout() {
                             From {deliveryQuote?.delivery?.vendors?.length || 0} vendor(s)
                           </p>
                         ) : (
-                          <p className="mt-1 text-xs text-destructive">Unable to calculate</p>
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            Enter your address, then calculate the fee.
+                          </p>
                         )}
                       </div>
                       <div className="text-right font-semibold">
@@ -1762,6 +1266,14 @@ export default function Checkout() {
                         )}
                       </div>
                     </div>
+                    <button
+                      type="button"
+                      className="mt-3 rounded-md border px-3 py-2 text-sm disabled:opacity-50"
+                      onClick={calculateDeliveryQuote}
+                      disabled={calculatingDelivery}
+                    >
+                      {calculatingDelivery ? "Calculating..." : "Calculate delivery fee"}
+                    </button>
                   </div>
                 )}
               </section>

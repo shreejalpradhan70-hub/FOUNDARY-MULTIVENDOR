@@ -34,6 +34,7 @@ const returnRequestSchema = new mongoose.Schema(
       default: "pending",
     },
     adminNote: { type: String, default: "" },
+    refundReference: { type: String, default: "" },
     refundAmount: { type: Number, default: 0, min: 0 },
     stockRestored: { type: Boolean, default: false },
     refundedAt: { type: Date, default: null },

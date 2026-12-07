@@ -315,6 +315,8 @@ export const createProduct = async (req, res) => {
       discountPercentage: productDiscount,
       hasVariants: finalHasVariants,
       variants: finalVariants,
+      isPublished: false,
+      moderationStatus: "pending",
     });
 
     const createdProduct = await Product.findById(product._id)
@@ -406,8 +408,13 @@ export const getSearchSuggestions = async (req, res) => {
 
     const filter = {
       isPublished: true,
+      moderationStatus: { $in: ["approved", null] },
       $or: [{ title: pattern }, { description: pattern }],
     };
+    const approvedVendorIds = await Vendor.find({ status: "approved" })
+      .select("_id")
+      .lean();
+    filter.vendor = { $in: approvedVendorIds.map(({ _id }) => _id) };
 
     const [total, results] = await Promise.all([
       Product.countDocuments(filter),
@@ -537,6 +544,11 @@ export const getProducts = async (req, res) => {
     }
 
     const filter = buildProductFilterQuery(filters, { categoryIds });
+    filter.moderationStatus = { $in: ["approved", null] };
+    const approvedVendorIds = await Vendor.find({ status: "approved" })
+      .select("_id")
+      .lean();
+    filter.vendor = { $in: approvedVendorIds.map(({ _id }) => _id) };
     const sortOption = buildProductSort(filters.sort);
     const projection = compactResponse
       ? {
@@ -616,10 +628,16 @@ export const getProductById = async (req, res) => {
       .populate({
         path: "vendor",
         select: "storeName storeSlug logo banner phone",
+        match: { status: "approved" },
       })
       .lean();
 
-    if (!product || !product.isPublished) {
+    if (
+      !product ||
+      !product.isPublished ||
+      !["approved", undefined, null].includes(product.moderationStatus) ||
+      !product.vendor
+    ) {
       return res.status(404).json({
         message: "Product not found",
       });
@@ -808,6 +826,14 @@ export const updateProduct = async (req, res) => {
 
     // Publish/unpublish
     if (isPublished !== undefined) {
+      if (
+        Boolean(isPublished) &&
+        !["approved", undefined, null].includes(product.moderationStatus)
+      ) {
+        return res.status(403).json({
+          message: "Products must be approved by an administrator before publishing",
+        });
+      }
       product.isPublished = Boolean(isPublished);
     }
 
@@ -826,6 +852,22 @@ export const updateProduct = async (req, res) => {
       }
 
       product.discountPercentage = productDiscount;
+    }
+
+    const changedForReview =
+      title !== undefined ||
+      brand !== undefined ||
+      description !== undefined ||
+      descriptionSections !== undefined ||
+      price !== undefined ||
+      images !== undefined ||
+      category !== undefined ||
+      discountPercentage !== undefined ||
+      hasVariants !== undefined ||
+      variants !== undefined;
+    if (changedForReview) {
+      product.moderationStatus = "pending";
+      product.isPublished = false;
     }
 
     await product.save();
@@ -850,6 +892,53 @@ export const updateProduct = async (req, res) => {
     res.status(500).json({
       message: error.message || "Failed to update product",
     });
+  }
+};
+
+export const getPendingProducts = async (_req, res) => {
+  try {
+    const products = await Product.find({ moderationStatus: "pending" })
+      .populate("vendor", "storeName storeSlug status")
+      .populate("category", "name")
+      .sort({ createdAt: 1 });
+    return res.json(products);
+  } catch (error) {
+    console.error("Get pending products error:", error);
+    return res.status(500).json({ message: "Failed to load pending products" });
+  }
+};
+
+export const moderateProduct = async (req, res) => {
+  try {
+    const { status } = req.body;
+    if (!["approved", "rejected"].includes(status)) {
+      return res.status(400).json({ message: "Status must be approved or rejected" });
+    }
+    const product = await Product.findById(req.params.id);
+    if (!product) return res.status(404).json({ message: "Product not found" });
+    if (product.moderationStatus !== "pending") {
+      return res.status(409).json({ message: "Product is not awaiting moderation" });
+    }
+
+    if (status === "approved") {
+      const vendor = await Vendor.findOne({
+        _id: product.vendor,
+        status: "approved",
+      }).select("_id");
+      if (!vendor) {
+        return res.status(409).json({
+          message: "Only products from approved vendors can be approved",
+        });
+      }
+    }
+
+    product.moderationStatus = status;
+    product.isPublished = status === "approved";
+    await product.save();
+    return res.json(product);
+  } catch (error) {
+    console.error("Moderate product error:", error);
+    return res.status(500).json({ message: "Failed to moderate product" });
   }
 };
 

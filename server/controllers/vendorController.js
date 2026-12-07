@@ -433,6 +433,7 @@ export const getPublicStore = async (req, res) => {
     const products = await Product.find({
       vendor: vendor._id,
       isPublished: true,
+      moderationStatus: { $in: ["approved", null] },
     })
       .sort({ createdAt: -1 })
       .limit(48)

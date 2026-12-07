@@ -20,6 +20,8 @@ const AdminCoupons = lazy(() => import("@/pages/admin/Coupons"));
 const AdminPayouts = lazy(() => import("@/pages/admin/Payouts"));
 const VendorOrders = lazy(() => import("@/pages/vendor/Orders"));
 const AdminOrders = lazy(() => import("@/pages/admin/Orders"));
+const AdminReturns = lazy(() => import("@/pages/admin/Returns"));
+const ProductModeration = lazy(() => import("@/pages/admin/ProductModeration"));
 const Shop = lazy(() => import("@/pages/customer/Shop"));
 const CategoriesPage = lazy(() => import("@/pages/customer/Categories"));
 const VendorProfile = lazy(() => import("@/pages/vendor/Profile"));
@@ -133,6 +135,8 @@ function App() {
         <Route path="/admin/vendors" element={<VendorApprovals />} />
         <Route path="/admin/ads" element={<Ads />} />
         <Route path="/admin/orders" element={<AdminOrders />} />
+        <Route path="/admin/returns" element={<AdminReturns />} />
+        <Route path="/admin/products" element={<ProductModeration />} />
         <Route path="/admin/users" element={<Users />} />
         <Route path="/admin/settings" element={<Settings />} />
         <Route path="/admin/vendors/manage" element={<Vendors />} />

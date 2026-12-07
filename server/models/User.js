@@ -23,8 +23,8 @@ const userSchema = new mongoose.Schema(
     // previously issued access tokens.
     sessionVersion: { type: Number, default: 0 },
     refreshToken: { type: String, select: false },
-        resetPasswordToken: { type: String },
-        resetPasswordExpires: { type: Date },
+    resetPasswordToken: { type: String, select: false },
+    resetPasswordExpires: { type: Date, select: false },
   },
   { timestamps: true }
 );
