@@ -150,13 +150,13 @@ export default function Navbar() {
   // =========================================================
 
   return (
-    <header className="sticky top-0 z-50 w-full bg-background/95 shadow-sm backdrop-blur supports-[backdrop-filter]:bg-background/90">
+    <header className="sticky top-0 z-50 w-full bg-background/95 shadow-sm backdrop-blur supports-backdrop-filter:bg-background/90">
       {/* =====================================================
           MAIN NAVBAR
       ===================================================== */}
 
       <div className="border-b border-border/70 bg-background/80">
-        <div className="mx-auto flex h-16 max-w-7xl items-center gap-3 px-3 sm:px-4 lg:h-[4.5rem] lg:gap-4 lg:px-6">
+        <div className="mx-auto flex h-16 max-w-7xl items-center gap-3 px-3 sm:px-4 lg:h-18 lg:gap-4 lg:px-6">
           {/* =================================================
               MOBILE MENU
           ================================================= */}
