@@ -150,7 +150,7 @@ export default function Navbar() {
   // =========================================================
 
   return (
-    <header className="sticky top-0 z-50 w-full bg-background/95 shadow-sm backdrop-blur supports-backdrop-filter:bg-background/90">
+    <header className="relative z-50 w-full bg-background/95 shadow-sm backdrop-blur supports-backdrop-filter:bg-background/90 md:sticky md:top-0">
       {/* =====================================================
           MAIN NAVBAR
       ===================================================== */}
