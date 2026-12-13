@@ -561,9 +561,9 @@ export default function ProductDetails() {
               <button
                 type="button"
                 onClick={handleOpenChat}
-                className="inline-flex items-center gap-1.5 rounded-full border border-info/30 bg-info/10 px-3 py-1 text-sm font-medium text-info-foreground transition hover:bg-info/10"
+                className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-info bg-info px-4 py-2 text-sm font-semibold text-info-foreground shadow-sm transition hover:bg-info/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-info focus-visible:ring-offset-2"
               >
-                <MessageCircle className="h-3.5 w-3.5" />
+                <MessageCircle className="h-4 w-4" />
                 Chat with vendor/support
               </button>
             </div>

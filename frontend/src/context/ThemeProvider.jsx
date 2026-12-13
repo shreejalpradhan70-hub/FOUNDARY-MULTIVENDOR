@@ -1,11 +1,8 @@
 import { useState, useEffect } from "react";
 import { ThemeContext } from "./ThemeContext";
 
-const STORAGE_KEY = "theme";
+const STORAGE_KEY = "theme-preference";
 
-// Figure out the theme to use before the very first paint:
-// 1) whatever the user picked before (saved in localStorage)
-// 2) otherwise, fall back to the OS/browser preference
 function getInitialTheme() {
   const saved = localStorage.getItem(STORAGE_KEY);
 
@@ -22,9 +19,11 @@ function getInitialTheme() {
 
 export function ThemeProvider({ children }) {
   const [theme, setTheme] = useState(getInitialTheme);
+  const [hasManualPreference, setHasManualPreference] = useState(() => {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    return saved === "light" || saved === "dark";
+  });
 
-  // Keep the <html> element's "dark" class (used by index.css) and
-  // localStorage in sync whenever the theme changes.
   useEffect(() => {
     const root = document.documentElement;
 
@@ -33,17 +32,39 @@ export function ThemeProvider({ children }) {
     } else {
       root.classList.remove("dark");
     }
-
-    localStorage.setItem(STORAGE_KEY, theme);
   }, [theme]);
 
+  useEffect(() => {
+    if (hasManualPreference) return undefined;
+
+    const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
+    const handlePreferenceChange = (event) => {
+      setTheme(event.matches ? "dark" : "light");
+    };
+
+    mediaQuery.addEventListener("change", handlePreferenceChange);
+    return () => {
+      mediaQuery.removeEventListener("change", handlePreferenceChange);
+    };
+  }, [hasManualPreference]);
+
+  const updateTheme = (nextTheme) => {
+    const resolvedTheme =
+      typeof nextTheme === "function" ? nextTheme(theme) : nextTheme;
+    if (resolvedTheme !== "light" && resolvedTheme !== "dark") return;
+
+    localStorage.setItem(STORAGE_KEY, resolvedTheme);
+    setHasManualPreference(true);
+    setTheme(resolvedTheme);
+  };
+
   const toggleTheme = () => {
-    setTheme((prev) => (prev === "dark" ? "light" : "dark"));
+    updateTheme(theme === "dark" ? "light" : "dark");
   };
 
   return (
     <ThemeContext.Provider
-      value={{ theme, setTheme, toggleTheme, isDark: theme === "dark" }}
+      value={{ theme, setTheme: updateTheme, toggleTheme, isDark: theme === "dark" }}
     >
       {children}
     </ThemeContext.Provider>

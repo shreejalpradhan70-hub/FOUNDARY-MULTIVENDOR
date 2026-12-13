@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { Search } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import FastSearchModal from "@/components/FastSearchModal";
 import { api } from "@/lib/api";
 
@@ -75,13 +74,6 @@ export default function SearchBox({ variant = "desktop", onNavigate }) {
           <Search className="h-4 w-4 shrink-0" />
           <span className="flex-1">Search products...</span>
         </button>
-        <Button
-          type="button"
-          className="mt-2 w-full rounded-lg"
-          onClick={() => setOpen(true)}
-        >
-          Search
-        </Button>
         <FastSearchModal
           isOpen={open}
           onClose={handleClose}

@@ -68,12 +68,11 @@ function SheetContent({
         {showCloseButton && (
           <SheetPrimitive.Close data-slot="sheet-close" asChild>
             <Button
-              variant="ghost"
-              className="absolute top-4 right-4"
+              variant="outline"
+              className="absolute top-4 right-4 rounded-full border-border/70 bg-background shadow-sm"
               size="icon-sm"
             >
-              <XIcon
-              />
+              <XIcon />
               <span className="sr-only">Close</span>
             </Button>
           </SheetPrimitive.Close>

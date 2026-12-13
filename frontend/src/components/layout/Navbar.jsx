@@ -11,6 +11,9 @@ import {
   MessageCircle,
   LogOut,
   ChevronRight,
+  Moon,
+  Settings2,
+  Sun,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -31,6 +34,7 @@ import { ThemeToggle } from "@/components/ThemeToggle";
 
 import { useAuth } from "@/context/AuthContext";
 import { useCart } from "@/context/CartContext";
+import { useTheme } from "@/context/useTheme";
 import { api } from "@/lib/api";
 import { CategoryIcon } from "../CategoryIcon";
 
@@ -43,6 +47,7 @@ export default function Navbar() {
 
   const { user, logout } = useAuth();
   const { itemCount } = useCart();
+  const { isDark, toggleTheme } = useTheme();
 
   const messagesLink = user?.role === "vendor" ? "/vendor/chats" : "/chats";
 
@@ -145,13 +150,13 @@ export default function Navbar() {
   // =========================================================
 
   return (
-    <header className="sticky top-0 z-50 w-full bg-background shadow-sm">
+    <header className="sticky top-0 z-50 w-full bg-background/95 shadow-sm backdrop-blur supports-[backdrop-filter]:bg-background/90">
       {/* =====================================================
           MAIN NAVBAR
       ===================================================== */}
 
-      <div className="border-b bg-background">
-        <div className="mx-auto flex h-16 max-w-7xl items-center gap-3 px-3 sm:px-4 lg:h-17 lg:gap-5">
+      <div className="border-b border-border/70 bg-background/80">
+        <div className="mx-auto flex h-16 max-w-7xl items-center gap-3 px-3 sm:px-4 lg:h-[4.5rem] lg:gap-4 lg:px-6">
           {/* =================================================
               MOBILE MENU
           ================================================= */}
@@ -172,7 +177,7 @@ export default function Navbar() {
               <div className="mt-6 flex flex-col">
                 {/* Mobile Brand */}
 
-                <div className="mb-6 flex items-center justify-between gap-2">
+                <div className="mb-5 flex items-center justify-between gap-2">
                   <Link to="/" className="flex items-center gap-2">
                     <span className="flex h-9 w-9 items-center justify-center rounded-[10px] rounded-bl-sm bg-primary font-heading text-[21px] font-extrabold tracking-tighter text-primary-foreground">
                       W
@@ -180,7 +185,10 @@ export default function Navbar() {
 
                     <span className="font-heading text-xl font-extrabold tracking-tight">Foundry</span>
                   </Link>
+                </div>
 
+                <div className="mb-5 flex items-center justify-between border-y px-3 py-3">
+                  <span className="text-sm font-medium">Appearance</span>
                   <ThemeToggle />
                 </div>
 
@@ -331,8 +339,8 @@ export default function Navbar() {
               LOGO
           ================================================= */}
 
-          <Link to="/" className="flex shrink-0 items-center gap-2">
-            <span className="flex h-9 w-9 items-center justify-center rounded-[10px] rounded-bl-sm bg-primary font-heading text-[21px] font-extrabold tracking-tighter text-primary-foreground">
+          <Link to="/" className="flex shrink-0 items-center gap-2.5">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl rounded-bl-sm bg-primary font-heading text-[21px] font-extrabold tracking-tighter text-primary-foreground shadow-sm">
               F
             </span>
 
@@ -353,10 +361,29 @@ export default function Navbar() {
               DESKTOP ACTIONS
           ================================================= */}
 
-          <div className="hidden items-center gap-2 md:flex">
-            {/* Theme */}
-
-            <ThemeToggle className="mr-1" />
+          <div className="hidden items-center gap-1.5 md:flex lg:gap-2">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="rounded-full"
+                  aria-label="Appearance settings"
+                >
+                  <Settings2 className="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-48">
+                <DropdownMenuItem onClick={toggleTheme}>
+                  {isDark ? (
+                    <Sun className="mr-2 h-4 w-4" />
+                  ) : (
+                    <Moon className="mr-2 h-4 w-4" />
+                  )}
+                  Switch to {isDark ? "light" : "dark"} theme
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
 
             {/* Wishlist */}
 
@@ -364,12 +391,12 @@ export default function Navbar() {
               asChild
               variant="ghost"
               size="sm"
-              className="gap-1.5 rounded-lg px-2.5"
+              className="gap-1.5 rounded-full px-2.5"
             >
               <Link to="/wishlist">
                 <Heart className="h-4 w-4" />
 
-                <span className="hidden lg:inline">Wishlist</span>
+                <span className="hidden xl:inline">Wishlist</span>
               </Link>
             </Button>
 
@@ -379,12 +406,12 @@ export default function Navbar() {
               asChild
               variant="ghost"
               size="sm"
-              className="relative gap-1.5 rounded-lg px-2.5"
+              className="relative gap-1.5 rounded-full px-2.5"
             >
               <Link to="/cart">
                 <ShoppingCart className="h-4 w-4" />
 
-                <span className="hidden lg:inline">Cart</span>
+                <span className="hidden xl:inline">Cart</span>
 
                 {itemCount > 0 && (
                   <Badge className="absolute -right-1 -top-2 h-5 min-w-5 justify-center rounded-full px-1 text-[10px]">
@@ -402,11 +429,11 @@ export default function Navbar() {
                   <Button
                     variant="outline"
                     size="sm"
-                    className="gap-1.5 rounded-lg"
+                    className="gap-1.5 rounded-full px-3"
                   >
                     <User className="h-4 w-4" />
 
-                    <span className="hidden lg:inline">Account</span>
+                    <span className="hidden xl:inline">Account</span>
                   </Button>
                 </DropdownMenuTrigger>
 
@@ -456,12 +483,12 @@ export default function Navbar() {
                   asChild
                   variant="ghost"
                   size="sm"
-                  className="rounded-lg"
+                  className="rounded-full px-3"
                 >
                   <Link to="/login">Sign In</Link>
                 </Button>
 
-                <Button asChild size="sm" className="rounded-lg">
+                <Button asChild size="sm" className="rounded-full px-3">
                   <Link to="/register">
                     <User className="mr-1.5 h-4 w-4" />
                     Sign Up
@@ -476,7 +503,22 @@ export default function Navbar() {
           ================================================= */}
 
           <div className="ml-auto flex items-center gap-1.5 md:hidden">
-            <ThemeToggle />
+            <Button
+              asChild
+              variant="ghost"
+              size="icon"
+              className="relative rounded-full"
+              aria-label="View cart"
+            >
+              <Link to="/cart">
+                <ShoppingCart className="h-5 w-5" />
+                {itemCount > 0 && (
+                  <Badge className="absolute -right-1 -top-1 h-5 min-w-5 justify-center rounded-full px-1 text-[10px]">
+                    {itemCount}
+                  </Badge>
+                )}
+              </Link>
+            </Button>
 
             {user ? (
               <Button
@@ -503,7 +545,7 @@ export default function Navbar() {
           MOBILE SEARCH ROW
       ===================================================== */}
 
-      <div className="border-b bg-background px-3 py-2 sm:px-4 md:hidden">
+      <div className="border-b border-border/70 bg-background/80 px-3 py-2 sm:px-4 md:hidden">
         <SearchBox variant="mobile" />
       </div>
 
@@ -511,16 +553,16 @@ export default function Navbar() {
       {categories.length > 0 && (
         <nav
           aria-label="Shop by category"
-          className={`hidden border-b bg-background transition-[transform,opacity] duration-200 motion-reduce:transition-none md:block ${
+          className={`hidden border-b border-border/70 bg-muted/20 transition-[transform,opacity] duration-200 motion-reduce:transition-none md:block ${
             showCategoryNav
               ? "translate-y-0 opacity-100"
               : "pointer-events-none -translate-y-full opacity-0"
           }`}
         >
-          <div className="mx-auto flex h-10 max-w-7xl items-center gap-1 overflow-x-auto px-3 sm:px-4 lg:px-8">
+          <div className="mx-auto flex h-11 max-w-7xl items-center gap-1.5 overflow-x-auto px-3 sm:px-4 lg:px-6">
             <Link
               to="/categories"
-              className="shrink-0 rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              className="shrink-0 rounded-full bg-background/70 px-3.5 py-1.5 text-sm font-semibold text-foreground shadow-sm transition-colors hover:bg-background"
             >
               All categories
             </Link>
@@ -528,7 +570,7 @@ export default function Navbar() {
               <Link
                 key={category._id}
                 to={`/products?category=${category._id}`}
-                className="shrink-0 rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                className="shrink-0 rounded-full px-3.5 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
               >
                 {category.name}
               </Link>
@@ -536,24 +578,6 @@ export default function Navbar() {
           </div>
         </nav>
       )}
-
-      {/* =====================================================
-          FLOATING MOBILE CART BUTTON
-      ===================================================== */}
-
-      <Link
-        to="/cart"
-        aria-label="View cart"
-        className="fixed bottom-5 right-4 z-50 flex h-14 w-14 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg transition-transform active:scale-95 md:hidden"
-      >
-        <ShoppingCart className="h-6 w-6" />
-
-        {itemCount > 0 && (
-          <Badge className="absolute -right-1 -top-1 h-5 min-w-5 justify-center rounded-full border-2 border-background px-1 text-[10px]">
-            {itemCount}
-          </Badge>
-        )}
-      </Link>
     </header>
   );
 }
