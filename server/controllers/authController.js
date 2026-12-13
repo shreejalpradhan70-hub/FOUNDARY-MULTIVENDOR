@@ -200,7 +200,10 @@ export const logout = async (req, res) => {
     if (token) {
       try {
         const decoded = jwt.verify(token, process.env.JWT_REFRESH_SECRET);
-        await User.findByIdAndUpdate(decoded.id, { refreshToken: null });
+        await User.findByIdAndUpdate(decoded.id, {
+          $set: { refreshToken: null },
+          $inc: { sessionVersion: 1 },
+        });
       } catch {
         // invalid/expired token: nothing to revoke
       }

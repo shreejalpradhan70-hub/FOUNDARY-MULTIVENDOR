@@ -1019,7 +1019,7 @@ export default function Checkout() {
                 </div>
 
                 {/* SEARCH + AUTO LOCATE */}
-               <div className="relative z-20">
+               <div className="relative z-30">
                   <div className="flex flex-col gap-2 sm:flex-row">
                     <div className="relative flex-1">
                       <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -1146,7 +1146,7 @@ export default function Checkout() {
                 </div>
 
                 {/* MAP — selected pin + live search-result markers */}
-                <div className="relative z-20 mt-5 overflow-hidden rounded-xl border">
+                <div className="relative z-0 mt-5 overflow-hidden rounded-xl border">
                   <MapContainer
                     center={[DEFAULT_MAP_POSITION.lat, DEFAULT_MAP_POSITION.lng]}
                     zoom={DEFAULT_ZOOM}

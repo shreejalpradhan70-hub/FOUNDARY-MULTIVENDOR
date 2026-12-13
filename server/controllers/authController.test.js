@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import jwt from "jsonwebtoken";
 import User from "../models/User.js";
-import { register } from "./authController.js";
+import { logout, register } from "./authController.js";
 
 const request = {
   body: {
@@ -23,6 +24,10 @@ function createResponse() {
     },
     json(body) {
       this.body = body;
+      return this;
+    },
+    clearCookie(name) {
+      this.clearedCookie = name;
       return this;
     },
   };
@@ -66,5 +71,30 @@ test("registration explains duplicate-email database conflicts", async () => {
   } finally {
     User.findOne = originalFindOne;
     User.create = originalCreate;
+  }
+});
+
+test("logout invalidates existing access tokens and clears the refresh token", async () => {
+  const originalVerify = jwt.verify;
+  const originalFindByIdAndUpdate = User.findByIdAndUpdate;
+  let update;
+  jwt.verify = () => ({ id: "user-id" });
+  User.findByIdAndUpdate = async (_id, changes) => {
+    update = changes;
+  };
+
+  try {
+    const response = createResponse();
+    await logout({ cookies: { refreshToken: "valid-refresh-token" } }, response);
+
+    assert.deepEqual(update, {
+      $set: { refreshToken: null },
+      $inc: { sessionVersion: 1 },
+    });
+    assert.equal(response.clearedCookie, "refreshToken");
+    assert.deepEqual(response.body, { message: "Logged out successfully" });
+  } finally {
+    jwt.verify = originalVerify;
+    User.findByIdAndUpdate = originalFindByIdAndUpdate;
   }
 });

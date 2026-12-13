@@ -163,53 +163,86 @@ function normalizeList(data) {
   return [];
 }
 
+const HOME_CACHE_TTL_MS = 60_000;
+let homeCache = null;
+let homeRequest = null;
+
+function getHomeContent() {
+  if (homeCache && Date.now() - homeCache.updatedAt < HOME_CACHE_TTL_MS) {
+    return Promise.resolve(homeCache.data);
+  }
+  if (homeRequest) return homeRequest;
+
+  homeRequest = Promise.allSettled([
+    api("/products?limit=8&compact=true&includeTotal=false&section=featured"),
+    api("/products?limit=8&compact=true&includeTotal=false&sort=newest"),
+    api("/products?limit=8&compact=true&includeTotal=false&section=bestsellers"),
+    api("/ads"),
+    api("/settings/public"),
+    api("/homepage/public"),
+  ])
+    .then((results) => {
+      const list = (result) =>
+        result.status === "fulfilled" ? normalizeList(result.value) : [];
+      const settings = results[4].status === "fulfilled" ? results[4].value : null;
+      const homepage = results[5].status === "fulfilled" ? results[5].value : null;
+
+      const data = {
+        featured: list(results[0]),
+        newest: list(results[1]),
+        bestsellers: list(results[2]),
+        homeAds: list(results[3]).filter(
+          (ad) => ad.isActive !== false && (ad.position === "homepage" || !ad.position),
+        ),
+        hero: settings?.hero ? { ...DEFAULT_HERO, ...settings.hero } : DEFAULT_HERO,
+        promo: settings?.promo ? { ...DEFAULT_PROMO, ...settings.promo } : DEFAULT_PROMO,
+        sections: Array.isArray(homepage?.sections)
+          ? homepage.sections
+              .filter((section) => section.visible !== false)
+              .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+          : [],
+      };
+
+      homeCache = { data, updatedAt: Date.now() };
+      return data;
+    })
+    .finally(() => {
+      homeRequest = null;
+    });
+
+  return homeRequest;
+}
+
 export default function Home() {
-  const [featured, setFeatured] = useState([]);
-  const [newest, setNewest] = useState([]);
-  const [bestsellers, setBestsellers] = useState([]);
-  const [homeAds, setHomeAds] = useState([]);
-  const [hero, setHero] = useState(DEFAULT_HERO);
-  const [promo, setPromo] = useState(DEFAULT_PROMO);
-  const [sections, setSections] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const cachedData = homeCache?.data;
+  const [featured, setFeatured] = useState(cachedData?.featured || []);
+  const [newest, setNewest] = useState(cachedData?.newest || []);
+  const [bestsellers, setBestsellers] = useState(cachedData?.bestsellers || []);
+  const [homeAds, setHomeAds] = useState(cachedData?.homeAds || []);
+  const [hero, setHero] = useState(cachedData?.hero || DEFAULT_HERO);
+  const [promo, setPromo] = useState(cachedData?.promo || DEFAULT_PROMO);
+  const [sections, setSections] = useState(cachedData?.sections || []);
+  const [loading, setLoading] = useState(!cachedData);
 
   useEffect(() => {
     let cancelled = false;
 
-    Promise.allSettled([
-      api("/products?limit=8&compact=true&includeTotal=false&section=featured"),
-      api("/products?limit=8&compact=true&includeTotal=false&sort=newest"),
-      api("/products?limit=8&compact=true&includeTotal=false&section=bestsellers"),
-      api("/ads"),
-      api("/settings/public"),
-      api("/homepage/public"),
-    ]).then((results) => {
-      if (cancelled) return;
-
-      const list = (result) => (result.status === "fulfilled" ? normalizeList(result.value) : []);
-
-      setFeatured(list(results[0]));
-      setNewest(list(results[1]));
-      setBestsellers(list(results[2]));
-
-      const ads = list(results[3]).filter(
-        (ad) => ad.isActive !== false && (ad.position === "homepage" || !ad.position),
-      );
-      setHomeAds(ads);
-
-      if (results[4].status === "fulfilled" && results[4].value) {
-        const s = results[4].value;
-        if (s.hero) setHero({ ...DEFAULT_HERO, ...s.hero });
-        if (s.promo) setPromo({ ...DEFAULT_PROMO, ...s.promo });
-      }
-
-      if (results[5].status === "fulfilled" && results[5].value?.sections) {
-        const layoutSections = Array.isArray(results[5].value.sections) ? results[5].value.sections : [];
-        setSections(layoutSections.filter((s) => s.visible !== false).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)));
-      }
-
-      setLoading(false);
-    });
+    getHomeContent()
+      .then((data) => {
+        if (cancelled) return;
+        setFeatured(data.featured);
+        setNewest(data.newest);
+        setBestsellers(data.bestsellers);
+        setHomeAds(data.homeAds);
+        setHero(data.hero);
+        setPromo(data.promo);
+        setSections(data.sections);
+        setLoading(false);
+      })
+      .catch((error) => {
+        console.error("Failed to load homepage content:", error);
+        if (!cancelled) setLoading(false);
+      });
 
     return () => {
       cancelled = true;
