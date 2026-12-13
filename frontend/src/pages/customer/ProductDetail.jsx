@@ -10,7 +10,15 @@ import { PriceTag } from "@/components/PriceTag";
 import { ProductCarousel } from "@/components/ProductCarousel";
 import { cn } from "@/lib/utils";
 import { cloudinaryImage } from "@/lib/cloudinary";
-import { Heart, MessageCircle, Plus, Minus, Zap } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Heart,
+  MessageCircle,
+  Plus,
+  Minus,
+  Zap,
+} from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -33,6 +41,7 @@ export default function ProductDetails() {
   const [error, setError] = useState("");
   const [adding, setAdding] = useState(false);
   const addLockRef = useRef(false);
+  const imageTouchStartX = useRef(null);
 
   const [message, setMessage] = useState("");
   const [wishlistMsg, setWishlistMsg] = useState("");
@@ -477,7 +486,31 @@ export default function ProductDetails() {
         {/* Product Images */}
         <div>
           {/* Main image */}
-          <div className="mx-auto aspect-square w-full max-w-sm overflow-hidden rounded-xl border bg-muted sm:max-w-md">
+          <div
+            className="relative mx-auto aspect-square w-full max-w-sm touch-pan-y overflow-hidden rounded-xl border bg-muted sm:max-w-md"
+            onTouchStart={(event) => {
+              imageTouchStartX.current = event.touches[0]?.clientX ?? null;
+            }}
+            onTouchEnd={(event) => {
+              const startX = imageTouchStartX.current;
+              const endX = event.changedTouches[0]?.clientX;
+              imageTouchStartX.current = null;
+
+              if (
+                images.length < 2 ||
+                startX == null ||
+                endX == null ||
+                Math.abs(endX - startX) < 40
+              ) {
+                return;
+              }
+
+              const direction = endX < startX ? 1 : -1;
+              setActiveImage(
+                (current) => (current + direction + images.length) % images.length,
+              );
+            }}
+          >
             {currentImage ? (
               <img
                 src={cloudinaryImage(currentImage, { width: 900 })}
@@ -490,6 +523,37 @@ export default function ProductDetails() {
               <div className="flex h-full items-center justify-center text-muted-foreground">
                 No image available
               </div>
+            )}
+            {images.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  aria-label="Previous product image"
+                  onClick={() =>
+                    setActiveImage((current) =>
+                      (current - 1 + images.length) % images.length,
+                    )
+                  }
+                  className="absolute left-3 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-border/70 bg-background/90 text-foreground shadow-sm transition hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <ChevronLeft className="h-5 w-5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Next product image"
+                  onClick={() =>
+                    setActiveImage((current) =>
+                      (current + 1) % images.length,
+                    )
+                  }
+                  className="absolute right-3 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-border/70 bg-background/90 text-foreground shadow-sm transition hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <ChevronRight className="h-5 w-5" />
+                </button>
+                <span className="absolute bottom-3 right-3 rounded-full bg-background/90 px-2.5 py-1 text-xs font-medium text-foreground shadow-sm">
+                  {activeImage + 1} / {images.length}
+                </span>
+              </>
             )}
           </div>
 
